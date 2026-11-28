@@ -1,7 +1,51 @@
 %----------------------------------------------------------------------------
 \chapter{\bevezetes}
+\label{sec:Introduction}
 %----------------------------------------------------------------------------
+Software is released more and more often. Continuous delivery aims to keep every version of an application in a releasable state and to release it in small, frequent steps~\cite{Humble10}, and many teams release several times a day. Every release, however, can carry a fault that the tests did not catch, and once it is running in production, the question is how many users it reaches before it is noticed and reverted. If a human has to notice the fault on a dashboard, decide what to do and revert the release by hand, this takes minutes at best, and during that time every user is served by the faulty version. This thesis is about taking that human out of the loop: the new version is judged from its own behaviour under live traffic and, if it is faulty, rolled back automatically.
 
-A bevezető tartalmazza a diplomaterv-kiírás elemzését, történelmi előzményeit, a feladat indokoltságát (a motiváció leírását), az eddigi megoldásokat, és ennek tükrében a hallgató megoldásának összefoglalását.
+%----------------------------------------------------------------------------
+\section{Interpretation of the task}
+\label{sec:IntroTask}
+%----------------------------------------------------------------------------
+The task is to design and evaluate a GitOps-based deployment pipeline for Kubernetes that uses Prometheus metrics to detect the performance degradation of a new version and rolls the system back to its last stable state without human intervention. I interpreted its main terms as follows.
 
-A bevezető szokás szerint a diplomaterv felépítésével záródik, azaz annak rövid leírásával, hogy melyik fejezet mivel foglalkozik.
+\begin{itemize}
+	\item \emph{GitOps-based} means that the desired state of the cluster, including the version of every application, is kept in a Git repository, and an agent in the cluster keeps the cluster in line with it~\cite{OpenGitOps}. A release is then a commit, and the last stable state is the version that the previous commit described.
+	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, copying the traffic to the new version before any user is served by it, and the blue-green release, which switches all users at once, because they offer a different trade-off between the exposed users and the time of a release.
+	\item \emph{The metrics and threshold values that trigger a rollback} are the request success rate, the 95th percentile of the response time and the growth of the memory used by the new version, all read from Prometheus. A release is rolled back if the success rate falls below 95\,\%, the latency rises above 300\,ms or the memory grows faster than 0.05\,MiB/s.
+	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step. The decision about the faulty commit itself, whether to revert or fix it, is deliberately left to a human.
+	\item \emph{A sample application capable of simulating faults} is a small HTTP service whose faults, such as server errors, slow responses, a memory leak or a failing readiness probe, are switched on by configuration, so that every fault can be released in exactly the same way as a real faulty version.
+	\item \emph{Evaluation under simulated degradation using load testing} means that every faulty version is released while a load generator sends a constant stream of requests to the application, so that each release is judged under the same, reproducible load.
+\end{itemize}
+
+I limited the scope in two ways. First, the platform protects against faulty \emph{releases}, not against the loss of a machine, so it runs on a single node without high availability. Second, only faults that are part of the release itself are considered; faults of the environment, such as an overloaded node or a failing dependency, are outside the scope.
+
+%----------------------------------------------------------------------------
+\section{Goals of the design}
+\label{sec:IntroGoals}
+%----------------------------------------------------------------------------
+The platform has to meet two kinds of goals. The first kind concerns the rollback itself. A faulty release has to be aborted and all users returned to the old version automatically; the fault has to reach as few users as possible and be detected within one or two minutes; and a healthy release must not be rolled back by a false alarm. These goals pull in different directions: the fewer users see the new version, the fewer requests its checks can measure, so the checks become either slower or more prone to false alarms. The second kind concerns how the platform is built. It has to fit on a small virtual machine, an environment has to be rebuildable from code with a single command, its secrets have to be protected, and every release and every experiment has to be traceable to a commit and repeatable.
+
+Building the platform is only half of the task; the other half is to measure how well it works. The goal of the evaluation is to find out which detection mechanism catches which kind of fault, how many users each exposes to a faulty version, and how much time and resources each adds to a release of a healthy version. To answer these questions on the same platform and under the same conditions, I released seven versions of the demo application, one healthy and six faulty, with nine strategies, and had all 63 releases run, observed and measured by an automated trial runner without manual intervention.
+
+%----------------------------------------------------------------------------
+\section{Motivation}
+\label{sec:IntroMotivation}
+%----------------------------------------------------------------------------
+Tests before a release cannot catch every fault. Some faults appear only under real traffic, with real data or after some time, such as a memory leak that becomes a problem only hours after the release. Canary releases limit the damage of such faults by exposing only a part of the users to the new version first~\cite{SREWorkbook}, but a canary is only as good as the judgement that decides whether it is healthy. A human watching a dashboard is slow and inconsistent, and is not always available when a release goes out.
+
+The tools that automate this judgement are available as open-source software. Argo Rollouts~\cite{ArgoRollouts} and Flagger~\cite{Flagger} run canary and blue-green releases on Kubernetes and abort them when a metric check fails, and Kayenta~\cite{Kayenta} compares the new version with the old one statistically. Configuring them, however, means many decisions: which mechanisms to use and in which order, which metrics to check, which thresholds to set and how long to wait. Their documentation describes what each feature does, but not what it catches and what it costs. Empirical comparisons are scarce, and the closest one I found compares two controllers running the same fixed canary strategy~\cite{Abdullah26}, not the mechanisms that a single controller offers. A measured comparison of these mechanisms on one platform, with the same faults and the same load, gives an engineer a basis for choosing a release strategy instead of relying on the defaults of a tool.
+
+%----------------------------------------------------------------------------
+\section{Structure of the thesis}
+\label{sec:IntroStructure}
+%----------------------------------------------------------------------------
+The rest of the thesis is organised as follows.
+
+\begin{itemize}
+	\item \autoref{sec:Background} introduces the concepts and tools on which the platform is built: deployment strategies and the ways a release can be judged, Kubernetes, GitOps with Argo CD, secrets in a GitOps repository, the Istio service mesh, Argo Rollouts and metric-based analysis with Prometheus, and closes with the related work.
+	\item \autoref{sec:Design} states the requirements of the platform and describes its architecture, the choice of its components, the flow of a release, the detection mechanisms and the designs left for future work, together with the alternatives that were considered and the reasons for each choice.
+	\item \autoref{sec:Implementation} describes how the design was built: the environment and tools, the repositories, the bootstrap of a cluster with Ansible and its GitOps layer, the networking and observability, the demo application with its release pipeline, and the implementation of each detection mechanism, together with the problems met on the way and their solutions.
+	\item \autoref{sec:Evaluation} presents the experiments: the research questions, the setup, the automated trial runner and the results, answers the research questions, gives a guide for choosing a release strategy, and closes with future work.
+\end{itemize}
