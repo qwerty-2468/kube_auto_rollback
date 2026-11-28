@@ -31,7 +31,7 @@ The goal of the platform is that a faulty release is detected from the behaviour
 		R8 & Every release, and every experiment, is traceable and repeatable. & every release is a Git commit; a trial needs no manual step \\
 		\bottomrule
 	\end{tabular}
-	\caption{Requirements of the platform.}
+	\caption{Requirements of the platform}
 	\label{tab:DesignRequirements}
 \end{table}
 
@@ -81,7 +81,7 @@ Two limits of the scope follow from the same goal. First, the platform protects 
 		\draw[arr] (dash) -- node[lbl, above]{queries} (prom);
 		\draw[arr] (prom.south) -- ++(0,-0.7) -| node[lbl, above, pos=0.25]{scrapes sidecars and cAdvisor (pull)} (demo.south);
 	\end{tikzpicture}}
-	\caption{Overview of the platform. Images are pulled from the registry on \texttt{prgdlv-auto}; this is not drawn.}
+	\caption{Connection between components of the platform}
 	\label{fig:DesignOverview}
 \end{figure}
 
@@ -97,9 +97,13 @@ The boundary is placed there for two reasons. First, GitOps keeps the desired st
 \section{Choice of components}
 \label{sec:DesignComponents}
 %----------------------------------------------------------------------------
-This section gives the reasons for the main components of the platform, one concern per paragraph.
+This section gives the reasons for the main components of the platform, one concern per subsection.
 
-\paragraph{Kubernetes distribution.} The clusters run k3s, a Kubernetes distribution packaged as a single binary that needs about half the memory of a standard installation~\cite{K3s}. Its footprint matters on an 8\,GB VM that also has to hold a service mesh, a metric store and two delivery controllers (R5). Besides the memory, three further reasons favoured k3s:
+%----------------------------------------------------------------------------
+\subsection{Kubernetes distribution}
+\label{sec:DesignK8s}
+%----------------------------------------------------------------------------
+The clusters run k3s, a Kubernetes distribution packaged as a single binary that needs about half the memory of a standard installation~\cite{K3s}. Its footprint matters on an 8\,GB VM that also has to hold a service mesh, a metric store and two delivery controllers (R5). Besides the memory, three further reasons favoured k3s:
 \begin{itemize}
 	\item k3s is a fully compliant Kubernetes distribution~\cite{K3s}, so Argo CD, Argo Rollouts and Istio run on it as on any other cluster, and the results of the evaluation do not depend on a simplified cluster.
 	\item It brings the components that a single node needs: the containerd runtime, the Flannel network, CoreDNS, a provisioner for local volumes and the ServiceLB load balancer~\cite{K3s}. With a standard installation, each of these would have to be chosen and installed separately.
@@ -107,17 +111,41 @@ This section gives the reasons for the main components of the platform, one conc
 \end{itemize}
 Lighter local tools, such as kind or minikube, are made for short-lived clusters on a developer's machine rather than for a cluster that runs on a VM and is reached over a VPN. The price of k3s in this form is that a single server stores the cluster state in SQLite rather than etcd and has no high availability~\cite{K3s}; for the rollback logic, which runs above this layer, this makes no difference.
 
-\paragraph{Load balancer and ingress.} k3s comes with ServiceLB, which implements Services of type \texttt{LoadBalancer} by opening host ports on the node~\cite{K3sServiceLB}. In effect, the node itself is the load balancer. This is enough here, because only the Istio gateway needs ports 80 and 443 and every application is reached through it. The ingress controller bundled with k3s, Traefik~\cite{Traefik}, is disabled: the Istio ingress gateway is the only entry point, since Istio is needed anyway for the detection, and two ingress controllers would compete for the same ports.
+%----------------------------------------------------------------------------
+\subsection{Load balancer and ingress}
+\label{sec:DesignIngress}
+%----------------------------------------------------------------------------
+k3s comes with ServiceLB, which implements Services of type \texttt{LoadBalancer} by opening host ports on the node~\cite{K3sServiceLB}. In effect, the node itself is the load balancer. This is enough here, because only the Istio gateway needs ports 80 and 443 and every application is reached through it. The ingress controller bundled with k3s, Traefik~\cite{Traefik}, is disabled: the Istio ingress gateway is the only entry point, since Istio is needed anyway for the detection, and two ingress controllers would compete for the same ports.
 
-\paragraph{Service mesh.} Istio is the core of the detection: its sidecar proxies split traffic between the stable and the canary version by weight, copy requests to the canary for mirroring, and record request metrics without any change to the application (\autoref{sec:MetricAnalysis}). Argo Rollouts supports Istio directly by rewriting the weights of a VirtualService~\cite{ArgoRolloutsIstio}. The mesh runs in sidecar mode, with sidecar injection enabled only in application namespaces. The design depends on the sidecar mode in two places: the checks read the request metrics that the new pod's own sidecar records, and the weighted routing and the mirroring of the canary are HTTP features of the proxies.
+%----------------------------------------------------------------------------
+\subsection{Service mesh}
+\label{sec:DesignMesh}
+%----------------------------------------------------------------------------
+Istio is the core of the detection: its sidecar proxies split traffic between the stable and the canary version by weight, copy requests to the canary for mirroring, and record request metrics without any change to the application (\autoref{sec:MetricAnalysis}). Argo Rollouts supports Istio directly by rewriting the weights of a VirtualService~\cite{ArgoRolloutsIstio}. The mesh runs in sidecar mode, with sidecar injection enabled only in application namespaces. The design depends on the sidecar mode in two places: the checks read the request metrics that the new pod's own sidecar records, and the weighted routing and the mirroring of the canary are HTTP features of the proxies.
 
-\paragraph{Secrets.} The secrets in Git are encrypted with SOPS for an \textit{age} key pair (\autoref{sec:BgSecrets}). Because SOPS encrypts each value separately, the Git history shows which secret changed in each commit, while Ansible Vault, the alternative built into Ansible, encrypts the file as one block and relies on one password shared by everyone. With SOPS, access is granted per person or machine by adding a public key, and the same files can be used outside Ansible. The price of SOPS is that the \textit{age} private key, kept outside the repository on the control machine, must not be lost.
+%----------------------------------------------------------------------------
+\subsection{Secrets}
+\label{sec:DesignSecrets}
+%----------------------------------------------------------------------------
+The secrets in Git are encrypted with SOPS for an \textit{age} key pair (\autoref{sec:BgSecrets}). Because SOPS encrypts each value separately, the Git history shows which secret changed in each commit, while Ansible Vault, the alternative built into Ansible, encrypts the file as one block and relies on one password shared by everyone. With SOPS, access is granted per person or machine by adding a public key, and the same files can be used outside Ansible. The price of SOPS is that the \textit{age} private key, kept outside the repository on the control machine, must not be lost.
 
-\paragraph{Git, registry and CI.} Argo CD pulls the repository from a Gitea instance that runs on prgdlv-auto as a standalone host service, together with its container registry and CI runner, all of which I set up for this purpose. I deliberately kept Gitea outside Kubernetes. The cluster is managed through GitOps, so its whole configuration comes from the Git server; if the Git server itself ran in the cluster, the cluster would depend on Git for its configuration and Git on the cluster for its existence, a loop in the dependency graph. A fresh cluster could then not be bootstrapped from Git, and a broken cluster would take down the source needed to repair it. Argo CD addresses Gitea by its VPN IP address rather than by name, because pods cannot be relied on to resolve the VPN's host names.
+%----------------------------------------------------------------------------
+\subsection{Git, registry and CI}
+\label{sec:DesignGit}
+%----------------------------------------------------------------------------
+Argo CD pulls the repository from a Gitea instance that runs on prgdlv-auto as a standalone host service, together with its container registry and CI runner, all of which I set up for this purpose. I deliberately kept Gitea outside Kubernetes. The cluster is managed through GitOps, so its whole configuration comes from the Git server; if the Git server itself ran in the cluster, the cluster would depend on Git for its configuration and Git on the cluster for its existence, a loop in the dependency graph. A fresh cluster could then not be bootstrapped from Git, and a broken cluster would take down the source needed to repair it. Argo CD addresses Gitea by its VPN IP address rather than by name, because pods cannot be relied on to resolve the VPN's host names.
 
-\paragraph{Access.} The VMs can be reached directly over SSH, which is all that Ansible needs. Checking the platform, however, means opening many services in a browser and from the command line: the demo applications, Argo CD, the Rollouts dashboard, Prometheus and the dashboards. The NetBird VPN, installed for ease of access, connects the control machine and both VMs in one private network, and its DNS resolves the wildcard names \texttt{*.dev.internal} to the VM. Every service is thus reachable by its own name through the Istio gateway, without SSH tunnels or port forwarding for each of them. The same network also keeps the services private (R7).
+%----------------------------------------------------------------------------
+\subsection{Access}
+\label{sec:DesignAccess}
+%----------------------------------------------------------------------------
+The VMs can be reached directly over SSH, which is all that Ansible needs. Checking the platform, however, means opening many services in a browser and from the command line: the demo applications, Argo CD, the Rollouts dashboard, Prometheus and the dashboards. The NetBird VPN, installed for ease of access, connects the control machine and both VMs in one private network, and its DNS resolves the wildcard names \texttt{*.dev.internal} to the VM. Every service is thus reachable by its own name through the Istio gateway, without SSH tunnels or port forwarding for each of them. The same network also keeps the services private (R7).
 
-\paragraph{Delivery controller.} Argo Rollouts provides canary and blue-green releases, traffic mirroring, the experiment step and analysis with several metric providers, all as Kubernetes resources that Argo CD manages like any other~\cite{ArgoRollouts}. Flagger is a comparable progressive delivery operator~\cite{Flagger}; it would replace Argo Rollouts rather than complement it. I chose Argo Rollouts for four reasons, of which the first two were decisive:
+%----------------------------------------------------------------------------
+\subsection{Delivery controller}
+\label{sec:DesignController}
+%----------------------------------------------------------------------------
+Argo Rollouts provides canary and blue-green releases, traffic mirroring, the experiment step and analysis with several metric providers, all as Kubernetes resources that Argo CD manages like any other~\cite{ArgoRollouts}. Flagger is a comparable progressive delivery operator~\cite{Flagger}; it would replace Argo Rollouts rather than complement it. I chose Argo Rollouts for four reasons, of which the first two were decisive:
 \begin{itemize}
 	\item \emph{Integration with Argo CD.} Argo Rollouts belongs to the same project as Argo CD, the GitOps controller of the platform~\cite{ArgoCD}, so the whole platform is operated with one family of tools.
 	\item \emph{Explicit steps.} A Rollout lists the steps of a release in order: the weights, the pauses, the mirroring, the experiment and the analyses~\cite{ArgoRolloutsCanary}. The evaluation compares strategies that differ in exactly one mechanism, and with Argo Rollouts each strategy is a short Kustomize component that rewrites this list. Flagger describes a canary release by parameters, such as the step weight, the maximum weight and the interval of the checks, and derives the steps itself~\cite{FlaggerStrategies}. The order of the mechanisms is then less visible and harder to vary one at a time.
@@ -125,9 +153,17 @@ Lighter local tools, such as kind or minikube, are made for short-lived clusters
 \end{itemize}
 Flagger has two advantages: it needs no new workload resource, and it brings a load tester for workloads that receive no traffic~\cite{FlaggerWebhooks}. The platform covers the second with a Kubernetes Job that generates the load itself, and neither outweighs the reasons above.
 
-\paragraph{Metrics.} Why the checks use Prometheus metrics, and not logs or traces, is discussed in \autoref{sec:MetricAnalysis}. Prometheus runs as a standalone server, without Alertmanager, Pushgateway, node exporter and kube-state-metrics, because the checks need none of them and each would cost memory (R5). It scrapes every 10\,s instead of the default minute. With the analysis measuring every 20--30\,s, a one-minute scrape interval would make consecutive measurements read the same data, and a rate over 30\,s would have fewer than two samples; at 10\,s, a one-minute rate window holds about six.
+%----------------------------------------------------------------------------
+\subsection{Metrics}
+\label{sec:DesignMetrics}
+%----------------------------------------------------------------------------
+Why the checks use Prometheus metrics, and not logs or traces, is discussed in \autoref{sec:MetricAnalysis}. Prometheus runs as a standalone server, without Alertmanager, Pushgateway, node exporter and kube-state-metrics, because the checks need none of them and each would cost memory (R5). It scrapes every 10\,s instead of the default minute. With the analysis measuring every 20--30\,s, a one-minute scrape interval would make consecutive measurements read the same data, and a rate over 30\,s would have fewer than two samples; at 10\,s, a one-minute rate window holds about six.
 
-\paragraph{Dashboards.} The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Both run without login for viewers, because they are reachable only over the VPN; Kiali is additionally read-only, since any change it made to the routing would be undone by Argo CD within seconds.
+%----------------------------------------------------------------------------
+\subsection{Dashboards}
+\label{sec:DesignDashboards}
+%----------------------------------------------------------------------------
+The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Both run without login for viewers, because they are reachable only over the VPN; Kiali is additionally read-only, since any change it made to the routing would be undone by Argo CD within seconds.
 
 %----------------------------------------------------------------------------
 \section{Release flow}

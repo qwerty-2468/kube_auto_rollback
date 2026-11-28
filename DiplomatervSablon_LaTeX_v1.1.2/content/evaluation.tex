@@ -138,7 +138,7 @@ Because Argo CD reverts any change made to the cluster directly, the runner chan
 	\item \textbf{Strategy.} If the strategy differs from the current one, the runner edits the Kustomize component line of the application's overlay, commits, pushes, asks Argo CD to refresh, and waits until Argo CD reports this commit as synced.
 	\item \textbf{Trigger.} Once the observer has recorded the initial state, the runner commits the environment variables of the fault under test. This commit starts the release.
 	\item \textbf{Observation.} The runner follows the release until it is promoted, or until it is aborted and no user traffic reaches the new version for 10\,s. If neither happens within 20 minutes, it records a timeout and aborts the release itself.
-	\item \textbf{Measurement.} Once the last requests of the release have been scraped, the timeline and Prometheus are turned into measurements, which are saved as one row of a CSV file and, together with the raw timeline, as a JSON record.
+	\item \textbf{Measurement.} The runner waits until Prometheus has scraped the last requests of the release, so that none of them is missing from the counts. It then computes the measurements of the trial from two sources: the state changes of the release that it recorded while observing it, and the request metrics in Prometheus. The measurements are added as one row to a CSV file, which holds one row per trial. The recorded state changes are saved next to it in a JSON file, which works as a log of the trial: it shows what happened during the release, step by step, and every measurement can be recomputed from it later.
 	\item \textbf{Reset.} The runner commits the healthy reset version. After an abort this is instant, since the stable version is already running. After a promotion the faulty version (like F2 - errors below tresholds) has become stable, so the reset is itself a release; it runs under the control strategy (S0 or B0) to take seconds instead of minutes. A 60\,s pause then separates the trial from the next one, so that the one-minute rate windows of the queries do not overlap.
 \end{enumerate}
 Every trial is thus traceable to the commits that defined its strategy and triggered its release. The runner groups the trials by strategy to minimise switches, and skips trials that already have a result, so an interrupted run can be resumed. At the end it leaves each application on its default strategy.
@@ -238,7 +238,7 @@ First, validation runs exercised the runner, the blue-green strategies and the b
 
 \paragraph{} Measuring before the last scrape. Prometheus collects the counters of the pods only every 10\,s, so the newest requests reach it with a delay. In one validation run under B0, the release finished only 11\,s after it started, and the runner queried Prometheus right away. Prometheus had not yet collected anything from the new pods, so the run reported no user requests at all, although the faulty version had already served users. The runner now waits until the measurement window has ended, 30\,s after the release, plus a short margin. Measured this way, the same run counted 43 user requests, 20 of which failed.
 
-\paragraph{} A counter from an earlier release. The F5 trial under S2 reported a negative number of failed user requests. An interrupted run had left an earlier F5 release running, and because the same fault settings give the same pod template, its pod had the same pod-template hash as the new one. The exact count subtracts the value of each counter before the window from its value at the end, and it took the higher counter of the old pod as the starting value. I discarded the run and repeated it; the repetition was promoted with no failed request, as expected.
+\paragraph{} A counter from an earlier release. The F5 trial under S2 reported a negative number of failed user requests. The counters of Prometheus only ever grow, so the runner counts the failed requests of a release as the counter at the end of the window minus the counter before it, and it finds the pods of the new version by their pod-template hash. An interrupted run had left an earlier F5 pod behind, which had already served many requests. Because the same fault settings give the same pod template, this old pod had the same hash as the new one. I discarded the run and repeated it once the old pod had been gone for more than 300\,s; the repetition was promoted with no failed request, as expected. The solution was therefore only this wait, and the counting itself was not changed.
 
 %----------------------------------------------------------------------------
 \subsection{Detection}
@@ -276,7 +276,7 @@ Observations from the matrix are the following:
 \begin{itemize}
 	\item No false alarms. All nine healthy releases (F0) were promoted.
 	\item The load Job matches the goal of mirroring. B2 and B3 caught exactly the faults that S2 and S4 caught on mirrored traffic.
-	\item F2 passes everywhere. In every strategy 2\,\% of errors is below the threshold. Every release of F2 was promoted, with 1--18 failed user requests in the measured window.
+	\item F2 passes in each test. In every strategy 2\,\% of errors is below the threshold. Every release of F2 was promoted, with 1--18 failed user requests in the measured window.
 	\item F5 (memory leak) is passed on to the second check in the combined strategies: mirroring let it through to the canary in S4, which caught it at 50\,\%, and the pre-promotion analysis let it through to the post-promotion analysis in B3, which caught it with all users switched.
 \end{itemize}
 
@@ -476,7 +476,7 @@ Each mechanism has a clear profile. The checks before the users see the new vers
 \subsection{RQ2: User exposure and cost of a healthy release}
 \label{sec:EvalRQ2}
 %----------------------------------------------------------------------------
-Protection is paid for in time and resources on every release, and the healthy release shows the price. A check before users' exposure costs about 1.6 minutes, the canary steps 2.3 and the post-promotion analysis 2.8 minutes; the combinations cost about the sum of their parts, 3.6 minutes for S4 and 4.2 for B3. The baseline comparison costs the most, 3.6 minutes and more than three times the pod-minutes of the canary.
+Protection is paid for in time and resources on every release, and the healthy release shows the price. A check before users' exposure costs about 95\,s, the canary steps 137\,s and the post-promotion analysis 168\,s; the combinations cost about the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, 215\,s and more than three times the pod-minutes of the canary.
 
 %----------------------------------------------------------------------------
 \subsection{RQ3: Absolute versus relative checks}
@@ -488,7 +488,7 @@ In these experiments, neither approach produced a false alarm, and both caught t
 \subsection{RQ4: Benefit and cost of combined mechanisms}
 \label{sec:EvalRQ4}
 %----------------------------------------------------------------------------
-Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 1.3 minutes per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check: the leak, which the second check of S4 and B3 catches, was caught about 70\,s later -- counted from the start of the release -- than by the same check on its own. Mechanisms that catch the same faults, such as the baseline comparison and the canary, would only add time to each other, which is why they were not combined.
+Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check: the leak, which the second check of S4 and B3 catches, was caught about 70\,s later -- counted from the start of the release -- than by the same check on its own. Mechanisms that catch the same faults, such as the baseline comparison and the canary, would only add time to each other, which is why they were not combined.
 
 %----------------------------------------------------------------------------
 \subsection{RQ5: Blue-green compared with the canary}
