@@ -2,7 +2,7 @@
 \chapter{Background}
 \label{sec:Background}
 %----------------------------------------------------------------------------
-This chapter introduces the concepts and tools on which the platform is built. It starts with the problem itself, how a release can be made safe, then covers Kubernetes, which runs the application, and GitOps, which keeps the cluster in line with a Git repository. A GitOps repository has to hold secrets too. The last sections describe the three components that detect and revert a faulty release: the Istio service mesh, which controls and measures the traffic, Argo Rollouts, which drives the release, and Prometheus metricsfor decision making.
+This chapter introduces the concepts and tools on which the platform is built. It starts with the problem itself, how a release can be made safe, then covers Kubernetes, which runs the application, and GitOps, which keeps the cluster in line with a Git repository. A GitOps repository has to hold secrets too. The last sections describe the three components that detect and revert a faulty release: the Istio service mesh, which controls and measures the traffic, Argo Rollouts, which drives the release, and Prometheus metrics for decision making.
 
 %----------------------------------------------------------------------------
 \section{Releasing software safely}
@@ -33,7 +33,7 @@ The simplest strategy, \emph{recreate}, stops the old version and starts the new
 		Canary & a growing share of users & on failed checks at any step \\
 		\bottomrule
 	\end{tabular}
-	\caption{Comparison of deployment strategies.}
+	\caption{Comparison of deployment strategies}
 	\label{tab:Strategies}
 \end{table}
 
@@ -106,7 +106,7 @@ SOPS (Secrets OPerationS) is ``an editor of encrypted files'' for YAML, JSON, EN
 
 \autoref{lst:SopsFile} shows the structure of the platform's secrets file. Each file has its own random 256-bit \emph{data key}. Every value is encrypted with it using AES-256-GCM and a random initialisation vector, and its position in the tree is included as authenticated data, so a value cannot be moved to another key unnoticed. The data key itself is encrypted once for each \emph{master key}, an \textit{age} recipient in this case, but also a PGP key or a key of a cloud key management service, and stored in the \texttt{sops} section of the file. This section also holds a message authentication code over all the values, which reveals a value added or removed without the data key~\cite{SOPSDocs}.
 
-\begin{lstlisting}[caption={Structure of the SOPS-encrypted secrets file of the platform (values shortened).},label=lst:SopsFile]
+\begin{lstlisting}[caption={Structure of the SOPS-encrypted secrets file of the platform (values shortened)},label=lst:SopsFile]
 k3s_token: ENC[AES256_GCM,data:...,iv:...,tag:...,type:str]
 internal_root_ca_crt: ENC[AES256_GCM,data:...,iv:...,tag:...,type:str]
 internal_root_ca_key: ENC[AES256_GCM,data:...,iv:...,tag:...,type:str]
@@ -181,7 +181,7 @@ Prometheus is a monitoring system that stores metrics as time series, each ident
 
 Queries are written in PromQL~\cite{PromQL}. The function \texttt{rate} turns a counter into a per-second rate over a time window, and labels select and group the series, for example the requests of one version. \autoref{lst:SuccessRate} shows the success-rate metric of the AnalysisTemplate used in the canary of this work. The query divides the rate of the canary's non-5xx responses by the rate of all its responses over the last minute, and the measurement fails if the result is below 95\,\%. With \texttt{failureLimit: 1}, one failed measurement is tolerated and the second one aborts the release, so that a single noisy measurement does not roll back a healthy version.
 
-\begin{lstlisting}[float=!ht,caption={Success-rate metric of the canary-health AnalysisTemplate.},label=lst:SuccessRate]
+\begin{lstlisting}[float=!ht,caption={Success-rate metric of the canary-health AnalysisTemplate},label=lst:SuccessRate]
 - name: success-rate
   interval: 30s
   initialDelay: 30s
@@ -202,6 +202,12 @@ Queries are written in PromQL~\cite{PromQL}. The function \texttt{rate} turns a 
 \paragraph{} All checks in this work are Prometheus queries over the metrics of the Istio sidecars. First, these metrics need no change to the application: the sidecar records the same metrics for every service, whatever its language or framework, so one AnalysisTemplate can judge any application in the mesh~\cite{IstioMetrics}. Because the proxy measures the requests from outside the application, a faulty version also cannot distort its own measurements, as it could with metrics it reports itself. Second, Prometheus is one of the built-in metric providers of Argo Rollouts, so a check is only a query in the AnalysisTemplate and needs no further component~\cite{ArgoRolloutsAnalysis}. Third, metrics are cheap to store and to query: a counter costs the same whether it has counted ten requests or ten million, and PromQL computes rates and ratios over a time window and selects the new version by its labels~\cite{PromQL}. Finally, the platform already collects these metrics for monitoring, so a release is judged by the same data an operator sees.
 
 The drawback of metrics is that they summarise many requests into a few numbers. Prometheus stores how many requests there were, how many failed and how many fell into each bucket of the latency histogram, but not the individual requests. Counts and error ratios are therefore exact, while a percentile of the latency can only be estimated from the buckets~\cite{PromHistograms}. The individual requests are kept by logs and traces, such as the access log of the Envoy proxies~\cite{IstioAccessLogs}, but these need their own collection pipeline, store much more data, and traces are usually sampled; moreover, the built-in providers of Argo Rollouts query metric systems, so logs or traces could only be used through its generic web or Job provider or a plugin~\cite{ArgoRolloutsAnalysis}. For a decision about a release within about a minute, the aggregates are sufficient.
+
+%----------------------------------------------------------------------------
+\section{Related work}
+\label{sec:BgRelatedWork}
+%----------------------------------------------------------------------------
+Empirical comparisons of progressive delivery tools are scarce. The closest to this thesis is the study of Abdullah and Megantara~\cite{Abdullah26}, who compared Flagger~\cite{Flagger} and Argo Rollouts on a small Kubernetes cluster of three virtual machines with 2 vCPUs and 4\,GB of memory each. Both controllers ran the same canary release, which raised the weight of the new version by 10\,\% every minute up to 50\,\%, measured every 10\,s and aborted after two consecutive failed measurements. Four faults were injected into the new version, 30 trials each: HTTP 500 errors, added latency, CPU stress and memory exhaustion. For the first three, both controllers aborted the release between about 35 and 43\,s after the fault, with no consistent difference between them. Memory exhaustion made the pod restart repeatedly instead of breaching a metric threshold, and there Argo Rollouts aborted after 29.67\,s on average and Flagger only after 166.79\,s; the authors attribute this to Argo Rollouts also reacting to the state of the pods, not only to the metrics. In exchange, the Argo Rollouts controller used more CPU, with peaks of about 160 millicores against about 18 for Flagger. That study compares two controllers running one fixed strategy. In this thesis, I take the opposite approach: I keep the controller fixed and compare the strategies and detection mechanisms it offers, by the number of users each exposes to a faulty version and by the time and resources each adds to a release of a healthy version.
 
 %----------------------------------------------------------------------------
 \section{Summary}
