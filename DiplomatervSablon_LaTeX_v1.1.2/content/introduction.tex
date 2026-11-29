@@ -5,21 +5,10 @@
 Software is released more and more often. Continuous delivery aims to keep every version of an application in a releasable state and to release it in small, frequent steps~\cite{Humble10}, and many teams release several times a day. Every release, however, can carry a fault that the tests did not catch, and once it is running in production, the question is how many users it reaches before it is noticed and reverted. If a human has to notice the fault on a dashboard, decide what to do and revert the release by hand, this takes minutes at best, and during that time every user is served by the faulty version. This thesis is about taking that human out of the loop: the new version is judged from its own behaviour under live traffic and, if it is faulty, rolled back automatically.
 
 %----------------------------------------------------------------------------
-\section{Interpretation of the task}
+\section{The task}
 \label{sec:IntroTask}
 %----------------------------------------------------------------------------
-The task is to design and evaluate a GitOps-based deployment pipeline for Kubernetes that uses Prometheus metrics to detect the performance degradation of a new version and rolls the system back to its last stable state without human intervention. I interpreted its main terms as follows.
-
-\begin{itemize}
-	\item \emph{GitOps-based} means that the desired state of the cluster, including the version of every application, is kept in a Git repository, and an agent in the cluster keeps the cluster in line with it~\cite{OpenGitOps}. A release is then a commit, and the last stable state is the version that the previous commit described.
-	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, copying the traffic to the new version before any user is served by it, and the blue-green release, which switches all users at once, because they offer a different trade-off between the exposed users and the time of a release.
-	\item \emph{The metrics and threshold values that trigger a rollback} are the request success rate, the 95th percentile of the response time and the growth of the memory used by the new version, all read from Prometheus. A release is rolled back if the success rate falls below 95\,\%, the latency rises above 300\,ms or the memory grows faster than 0.05\,MiB/s.
-	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step. The decision about the faulty commit itself, whether to revert or fix it, is deliberately left to a human.
-	\item \emph{A sample application capable of simulating faults} is a small HTTP service whose faults, such as server errors, slow responses, a memory leak or a failing readiness probe, are switched on by configuration, so that every fault can be released in exactly the same way as a real faulty version.
-	\item \emph{Evaluation under simulated degradation using load testing} means that every faulty version is released while a load generator sends a constant stream of requests to the application, so that each release is judged under the same, reproducible load.
-\end{itemize}
-
-I limited the scope in two ways. First, the platform protects against faulty \emph{releases}, not against the loss of a machine, so it runs on a single node without high availability. Second, only faults that are part of the release itself are considered; faults of the environment, such as an overloaded node or a failing dependency, are outside the scope.
+The task is to design and evaluate a GitOps-based deployment pipeline for Kubernetes that uses Prometheus metrics to detect the performance degradation of a new version and rolls the system back to its last stable state without human intervention. The pipeline focuses on canary releases; it has to be built in a Kubernetes test environment integrated with CI/CD tools, and evaluated with a sample application that simulates faults and performance degradation under load.
 
 %----------------------------------------------------------------------------
 \section{Goals of the design}
@@ -44,8 +33,8 @@ The tools that automate this judgement are available as open-source software. Ar
 The rest of the thesis is organised as follows.
 
 \begin{itemize}
-	\item \autoref{sec:Background} introduces the concepts and tools on which the platform is built: deployment strategies and the ways a release can be judged, Kubernetes, GitOps with Argo CD, secrets in a GitOps repository, the Istio service mesh, Argo Rollouts and metric-based analysis with Prometheus, and closes with the related work.
-	\item \autoref{sec:Design} states the requirements of the platform and describes its architecture, the choice of its components, the flow of a release, the detection mechanisms and the designs left for future work, together with the alternatives that were considered and the reasons for each choice.
+	\item \autoref{sec:Background} introduces the concepts and tools on which the platform is built: progressive delivery, deployment strategies and the ways a release can be judged, Kubernetes, GitOps with Argo CD and Flux, secrets in a GitOps repository, the Istio service mesh, the tools for automated rollback on Kubernetes with Argo Rollouts in detail, and metric-based analysis with Prometheus, and closes with the related work.
+	\item \autoref{sec:Design} starts with a detailed analysis of the task and the requirements derived from it, and describes its architecture, the choice of its components, the flow of a release, the detection mechanisms and the designs left for future work, together with the alternatives that were considered and the reasons for each choice.
 	\item \autoref{sec:Implementation} describes how the design was built: the environment and tools, the repositories, the bootstrap of a cluster with Ansible and its GitOps layer, the networking and observability, the demo application with its release pipeline, and the implementation of each detection mechanism, together with the problems met on the way and their solutions.
 	\item \autoref{sec:Evaluation} presents the experiments: the research questions, the setup, the automated trial runner and the results, answers the research questions, gives a guide for choosing a release strategy, and closes with future work.
 \end{itemize}
