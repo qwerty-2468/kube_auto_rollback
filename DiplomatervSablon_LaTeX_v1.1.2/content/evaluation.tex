@@ -4,7 +4,7 @@
 %----------------------------------------------------------------------------
 \providecommand{\miss}{$\times$}
 
-This chapter evaluates the automated rollback platform experimentally. Five canary and four blue-green strategies, each testing a detection mechanism on its own or one combination whose parts cover each other's gaps, were released with seven versions of the demo application, one healthy and six faulty: 63 releases, run, observed and measured by an automated trial runner without manual intervention. The chapter states the research questions, describes the setup and the trial runner, presents the results, analyses the one result that contradicted the expectations, a progress deadline that did not fire, and closes with the answers to the research questions and the threats to validity.
+This chapter evaluates the automated rollback platform experimentally. Five canary and four blue-green strategies, each testing a detection mechanism on its own or one combination whose parts cover each other's gaps, were released with seven versions of the demo application, one healthy and six faulty: 63 releases, run, observed and measured by an automated trial runner without manual intervention. The chapter states the research questions, describes the setup and the trial runner, presents the results, analyses the one result that contradicted the expectations, a progress deadline that did not fire, and closes with the answers to the research questions and a guide for choosing a strategy.
 
 %----------------------------------------------------------------------------
 \section{Research questions}
@@ -260,7 +260,7 @@ Latency is overestimated. Prometheus reported a p95 of 975\,ms for F3, which the
 \subsection{Validation runs}
 \label{sec:EvalV2Validation}
 %----------------------------------------------------------------------------
-First, validation runs exercised the runner, the blue-green strategies and the baseline comparison; their results were kept apart from the matrix data. 
+First, validation runs exercised the runner, the blue-green strategies and the baseline comparison; their results were kept apart from those of the trial runs. 
 
 The pre-promotion analysis counts against the progress deadline. The first version of the load Job sent requests for 90\,s, so that the last measurement of the analysis would still have a full minute of load in its window. The healthy release under B2 was then aborted by the progress deadline, 121\,s after it started, while the analysis was still running. In a blue-green release, the time spent in the pre-promotion analysis counts towards \texttt{progressDeadlineSeconds}: the pod start-up and the 90\,s of load together exceeded 120\,s. The load had to be shortened to 60\,s, which still covers the last measurement window, and limited the Job to 90\,s with \texttt{activeDeadlineSeconds}; the repeated run was promoted after 89\,s. The consequence for a real setup is that a longer pre-promotion analysis requires a longer progress deadline, which in turn makes the deadline slower to stop a version that never starts.
 
@@ -272,9 +272,9 @@ The F5 trial under S2 reported a negative number of failed user requests. The co
 \subsection{Detection}
 \label{sec:EvalDetection}
 %----------------------------------------------------------------------------
-Before the first run, I wrote down the expected result of every cell from the configuration alone: mirroring and the pre-promotion analysis should catch the error and latency faults but not the leak, which only checks with a memory metric can see; the baseline comparison, the canary and the post-promotion analysis should catch F1 and F3--F5; F2 should pass every metric check; and F6 should be stopped by the progress deadline after about 120\,s.
+Before the first run, I wrote down the expected result of every release from the configuration alone: mirroring and the pre-promotion analysis should catch the error and latency faults but not the leak, which only checks with a memory metric can see; the baseline comparison, the canary and the post-promotion analysis should catch F1 and F3--F5; F2 should pass every metric check; and F6 should be stopped by the progress deadline after about 120\,s.
 
-\autoref{tab:EvalDetection} shows the results. \textbf{All 54 cells with the faults F0--F5 matched the expectations. F6 did not: the progress deadline fired in only three of the nine strategies}, and in one of them only after 225\,s; analysis of these cells will be discussed later.
+\autoref{tab:EvalDetection} shows the results. \textbf{All 54 releases with the faults F0--F5 matched the expectations. F6 did not: the progress deadline fired in only three of the nine strategies}, and in one of them only after 225\,s; these releases are analysed later in this chapter.
 
 \begin{table}[ht]
 	\scriptsize
@@ -300,7 +300,7 @@ Before the first run, I wrote down the expected result of every cell from the co
 	\label{tab:EvalDetection}
 \end{table}
 
-Observations from the matrix are the following:
+The results show the following:
 \begin{itemize}
 	\item No false alarms. All nine healthy releases (F0) were promoted.
 	\item The load Job matches the goal of mirroring. B2 and B3 caught exactly the faults that S2 and S4 caught on mirrored traffic.
@@ -536,18 +536,3 @@ No single mechanism caught every fault, and the strategies that combine compleme
 	\item in every case: an alert on releases that stay \emph{Progressing} too long, because the progress deadline cannot be relied on alone (\autoref{sec:EvalDeadline}).
 \end{itemize}
 
-%----------------------------------------------------------------------------
-\section{Future work}
-\label{sec:EvalFutureWork}
-%----------------------------------------------------------------------------
-The experiments answered the research questions for one small environment and only some kind of faults. Several extensions are listed in the following, both for the evaluation and for the platform itself.
-
-Each cell of the matrix was run once. Most outcomes follow from the configuration, such as the thresholds, delays and the order of the steps, and are expected to repeat, but the random ones rest on a single run, for example, the slower detection of F1 by the baseline comparison. Repeating every cell would give the spread of the detection times and of the user impact. The environment should also grow: several replicas per version, several nodes, and more traffic to more than one endpoint. With more requests per measurement window, the checks become less noisy and could use stricter thresholds without false alarms, and node failures and the rescheduling of pods during a release could be tested as well.
-
-All faults of this work were in the release itself, while the cluster and the dependencies were healthy. The main expected advantage of relative analysis lies elsewhere: when the whole environment degrades, for example a node under CPU pressure or a slow database, an absolute check aborts even a healthy release, while the baseline comparison should pass it, because the baseline is affected in the same way. A healthy release under injected CPU pressure, run under S1 and S3, would test this directly.
-
-A fault below the thresholds, such as F2, passed every strategy. Catching it requires telling a small difference from chance, which a fixed threshold on a one-minute window cannot do. Statistical canary analysis, as done by Kayenta~\cite{Kayenta}, compares the canary with the baseline using a statistical test over a longer window, and could build on the baseline comparison of the platform.
-
-A functional test before the switch could catch what the metrics cannot see. Every check of the platform looks at request metrics, so a version that answers wrongly with a success status would pass all of them. Such a test, run as a Job next to the load Job of the pre-promotion analysis, could send requests with known correct answers and fail the release on a wrong one.
-
-The platform was evaluated in a single environment. A separate test and production environment, which Argo CD would deploy from different Git branches once a release has passed the development environment, would add a second stage to the release, and with it the question of which checks are worth repeating in production and which are already covered by the first stage.
