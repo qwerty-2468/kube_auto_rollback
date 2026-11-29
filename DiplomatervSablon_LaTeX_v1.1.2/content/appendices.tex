@@ -9,4 +9,141 @@
 \numberwithin{lstlisting}{section}
 %\numberwithin{tabular}{section}
 
+This appendix lists the configuration of the default canary release and the declaration on the use of generative AI. \autoref{lst:AppRollout} shows the Rollout of the demo application with the default canary strategy, mirroring followed by the canary steps. \autoref{lst:AppAnalysisTemplate} shows the AnalysisTemplate that the canary steps run in the background, with its three checks and their thresholds.
+
+\clearpage
+%----------------------------------------------------------------------------
+\section{The default canary Rollout}
+\label{sec:AppRollout}
+%----------------------------------------------------------------------------
+
+\begin{lstlisting}[caption={The Rollout of the demo application with the default canary strategy (S4)},label=lst:AppRollout]
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata: { name: demo, namespace: demo }
+spec:
+  replicas: 1                    # one pod per version
+  revisionHistoryLimit: 3        # old ReplicaSets kept for a rollback
+  progressDeadlineSeconds: 120   # a release without progress for 120 s ...
+  progressDeadlineAbort: true    # ... is aborted
+  selector: { matchLabels: { app: demo } }
+  template:                      # a change here starts a new release
+    metadata: { labels: { app: demo } }
+    spec:
+      containers:
+        - name: app
+          image: demo-app        # set to the released tag by Kustomize
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:        # a pod gets traffic only when ready
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }   # room for a leak to be measured
+  strategy:
+    canary:
+      stableService: demo-stable # selects the pods of the old version
+      canaryService: demo-canary # selects the pods of the new version
+      trafficRouting:            # Istio splits the traffic by weight
+        managedRoutes:
+          - name: mirror-api     # a route that Argo Rollouts may add
+        istio:
+          virtualService: { name: demo, routes: [primary] }
+      analysis:                  # background analysis of the canary steps
+        templates:
+          - templateName: canary-health
+        startingStep: 6          # from the pause after setWeight: 10
+        args:
+          - name: canary-hash    # selects the new pods in the queries
+            valueFrom:
+              podTemplateHashValue: Latest
+      steps:
+        - setCanaryScale:        # weight is 0 while mirroring
+            replicas: 1
+        - setMirrorRoute:        # copy every GET /api/work to the canary
+            name: mirror-api
+            percentage: 100      # the responses of the copies are discarded
+            match:
+              - method: { exact: GET }
+                path: { prefix: /api/work }
+        - analysis:              # blocks; a failure aborts the release
+            templates:
+              - templateName: mirror-health   # checks the copied requests
+            args:
+              - name: canary-hash
+                valueFrom:
+                  podTemplateHashValue: Latest
+        - setMirrorRoute:        # no match: removes the mirror route
+            name: mirror-api
+        - setCanaryScale:        # scale with the traffic weight again
+            matchTrafficWeight: true
+        - setWeight: 10          # 10 % of the users
+        - pause: { duration: 1m }
+        - setWeight: 50          # 50 % of the users
+        - pause: { duration: 1m }   # then promoted to 100 %
+\end{lstlisting}
+
+\clearpage
+%----------------------------------------------------------------------------
+\section{The canary-health AnalysisTemplate}
+\label{sec:AppAnalysisTemplate}
+%----------------------------------------------------------------------------
+\begin{lstlisting}[caption={The canary-health AnalysisTemplate},label=lst:AppAnalysisTemplate]
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-health
+  namespace: demo
+spec:
+  args:
+    - name: canary-hash          # pod-template hash of the new version
+  metrics:                       # measured in parallel; any failure aborts
+    # Success rate: share of the canary's requests without a 5xx code.
+    # reporter="source": the gateway labels each request with the
+    # Service it routed it to, so demo-canary is the new version.
+    - name: success-rate
+      interval: 30s              # one measurement every 30 s
+      initialDelay: 30s          # wait for two samples of the new pods
+      failureLimit: 1            # the second failed measurement aborts
+      successCondition: result[0] >= 0.95
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring.svc.cluster.local
+          query: |
+            (sum(rate(istio_requests_total{reporter="source",
+              destination_service_name="demo-canary",
+              response_code!~"5.*"}[1m])) or vector(0))
+            /
+            sum(rate(istio_requests_total{reporter="source",
+              destination_service_name="demo-canary"}[1m]))
+    # Latency: 95th percentile of the canary's requests in ms,
+    # estimated from the buckets of Istio's histogram.
+    - name: latency-p95
+      interval: 30s
+      initialDelay: 30s
+      failureLimit: 1
+      successCondition: result[0] <= 300
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring.svc.cluster.local
+          query: |
+            histogram_quantile(0.95, sum by (le) (rate(
+              istio_request_duration_milliseconds_bucket{reporter="source",
+                destination_service_name="demo-canary"}[1m])))
+    # Memory growth of the new pods in MiB/s (0.05 MiB/s = 3 MiB/min):
+    # the slope of a line through the last minute of memory use.
+    - name: memory-growth
+      interval: 30s
+      initialDelay: 90s          # after the start-up allocation of the pod
+      failureLimit: 0            # a leak is far above the limit: abort at once
+      successCondition: result[0] <= 0.05
+      provider:
+        prometheus:
+          address: http://prometheus-server.monitoring.svc.cluster.local
+          query: |
+            max(deriv(container_memory_working_set_bytes{namespace="demo",
+              container="app", pod=~"demo-{{args.canary-hash}}-.*"}[1m])) / 1048576
+\end{lstlisting}
+
+\clearpage
 \input{include/\AIdeclaration}
