@@ -17,6 +17,7 @@ spec:
     metadata:
       labels:
         app: demo
+        service.istio.io/workload-name: demo-REPLACED # suffix = APP_VERSION (base kustomization)
     spec:
       containers:
         - name: app

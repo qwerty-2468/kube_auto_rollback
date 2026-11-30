@@ -6,7 +6,7 @@
 - op: add
   path: /spec/template/spec/containers/0/env
   value:
-    - { name: APP_VERSION, value: "reset" }
+    - { name: APP_VERSION, value: "healthy" }
     - { name: ERROR_RATE, value: "0" }
     - { name: LATENCY_MS, value: "0" }
     - { name: LATENCY_JITTER_MS, value: "0" }

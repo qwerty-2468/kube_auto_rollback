@@ -12,6 +12,22 @@ resources:
 patches:
   - path: release.yaml
     target: { kind: Rollout, name: demo }
+# Kiali/Istio name the revision after the pod's version label; copy it from APP_VERSION.
+replacements:
+  - source:
+      kind: Rollout
+      name: demo
+      fieldPath: spec.template.spec.containers.0.env.[name=APP_VERSION].value
+    targets:
+      - select: { kind: Rollout, name: demo }
+        fieldPaths: [spec.template.metadata.labels.version]
+        options: { create: true }
+      # Istio takes the workload name from this label; a name per release keeps
+      # Kiali from merging the stable and canary versions into one node.
+      - select: { kind: Rollout, name: demo }
+        fieldPaths:
+          - spec.template.metadata.labels.[service.istio.io/workload-name]
+        options: { delimiter: "-", index: 1 }
 # The demo repo's CI rewrites newTag on every code release; Argo CD (main) picks it up.
 images:
   - name: demo-app
