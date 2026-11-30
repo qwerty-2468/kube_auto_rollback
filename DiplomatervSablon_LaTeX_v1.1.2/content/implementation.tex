@@ -141,6 +141,25 @@ Prometheus discovers its targets through the Kubernetes API and selects them wit
 
 Two settings keep the proxies from being scraped twice. By default, Istio adds scrape annotations to every pod with a sidecar, so that the generic pod job would scrape it a second time; this merging is switched off in the mesh configuration (\texttt{enablePrometheusMerge: false}), since the \texttt{envoy-stats} job already covers every proxy. The gateway's Helm chart also annotates its pods for scraping, which, before it was disabled by an annotation in the gateway's values, doubled every plain sum of gateway traffic. Ratios such as the error share were not affected, but the request counts of the experiments would have been.
 
+The Grafana dashboard of the platform puts the signals of a release side by side: the phase of the Rollout, taken from the metrics of the controller, and the success rate, the 5xx errors and the request rate of the stable and the canary Service. \autoref{fig:ImplGrafana} shows the upper half of it during a release of a version in which 30\,\% of the requests fail, with the canary steps only. The success rate of the canary falls well below the threshold of 95\,\%, drawn as a red line, the background analysis aborts the release about a minute after the canary has received its first requests, and its traffic returns to the stable version.
+
+\begin{figure}[ht]
+	\centering
+	\includegraphics[width=\textwidth]{figures/grafana-rollback.png}
+	\caption{The Grafana dashboard during a release aborted by the canary analysis}
+	\label{fig:ImplGrafana}
+\end{figure}
+
+Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was taken during another release of the same faulty version, over the last 30\,s of the step at 10\,\%. The ingress gateway sends 12.2\,\% of the requests to the canary Service and 87.8\,\% to the stable one; the share differs from the set weight because Istio chooses the destination of each request at random, and 30\,s hold only about 120 requests. Each Service leads to its own version of the application \texttt{demo}, \texttt{f1-err30} and \texttt{healthy}, and the canary Service, its version and the edges between them are drawn in red, because a part of their requests fail. The panel on the right shows the request rate and the success share of all requests in the window.
+
+\begin{figure}[ht]
+	\centering
+	\includegraphics[width=0.66\textwidth]{figures/kiali-graph.png}\hfill
+	\includegraphics[width=0.31\textwidth]{figures/kiali-panel.png}
+	\caption{The Kiali traffic graph of a faulty canary at 10\,\% of the traffic}
+	\label{fig:ImplKiali}
+\end{figure}
+
 %----------------------------------------------------------------------------
 \section{Demo application and release pipeline}
 \label{sec:ImplDemo}
@@ -171,6 +190,15 @@ A release under test is the patch shown in \autoref{lst:ImplRelease}, applied to
 \label{sec:ImplMechanisms}
 %----------------------------------------------------------------------------
 I added the mechanisms one at a time and verified each with a healthy and a faulty release before starting the next one. This section describes the points where the design could not be expressed directly in the resources of Argo Rollouts, or where the first version behaved differently from the design.
+
+While a release runs, the Argo Rollouts dashboard shows its state (\autoref{fig:ImplRolloutsDashboard}): the steps of the strategy with the current one highlighted, the set and the actual weight of the canary, and the revisions with their ReplicaSets and AnalysisRuns. The figure was taken during a release with the default strategy, after the mirroring phase had passed, while the canary served 10\,\% of the users and its background analysis was running.
+
+\begin{figure}[ht]
+	\centering
+	\includegraphics[width=\textwidth]{figures/rollouts-dashboard.png}
+	\caption{The Argo Rollouts dashboard during a canary release, paused at 10\,\%}
+	\label{fig:ImplRolloutsDashboard}
+\end{figure}
 
 %----------------------------------------------------------------------------
 \subsection{Canary analysis}
@@ -203,7 +231,4 @@ The baseline comparison is built on the experiment step, which copies the pod te
 Before the switch, no user reaches the new version, so it receives no requests and there is nothing to measure. The pre-promotion analysis \texttt{preview-load} therefore has two parts. The first is a Kubernetes Job~\cite{ArgoRolloutsJob} that only generates traffic: for 60\,s it calls the preview Service every 0.2\,s, like the user load generator. It ignores the answers and always succeeds, so it never decides anything itself. The second part are the two Prometheus checks of \texttt{mirror-health}, which run at the same time, start after 30\,s and judge the new pods by the requests the Job sent them. Blue-green before the switch thus works like mirroring, with generated instead of copied requests.
 
 
-% Suggested screenshots (guideline 18): the Argo Rollouts dashboard during an
-% aborted release, the Grafana rollback dashboard around an abort, and the
-% Kiali graph during a canary step. Add them under figures/ when available.
 
