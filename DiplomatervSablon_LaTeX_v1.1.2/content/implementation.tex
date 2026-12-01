@@ -10,7 +10,7 @@ This chapter describes how the design of \autoref{sec:Design} became a working s
 \section{Environment and tools}
 \label{sec:ImplEnvironment}
 %----------------------------------------------------------------------------
-The platform runs on two virtual machines with 8\,GB of memory and 4 CPU cores each, both with Ubuntu 24.04, reachable over SSH and connected to the control machine by the NetBird VPN. \texttt{prgdlv-test} runs the cluster. \texttt{prgdlv-auto} runs Gitea with its container registry and an \texttt{act\_runner} CI runner as host services. The control machine, a laptop on the same VPN, runs ansible-core, \texttt{kubectl}, Helm, SOPS and \textit{age}, and the Python standard library is the only dependency of the trial runner. Only SSH access with \texttt{sudo} and a running NetBird client are prepared on the VMs by hand; everything else is installed by the bootstrap.
+The platform runs on two virtual machines with 8\,GB of memory and 4 CPU cores each, both with Ubuntu 24.04, reachable over SSH and connected to the control machine by a VPN. \texttt{prgdlv-test} runs the cluster. \texttt{prgdlv-auto} runs Gitea with its container registry and an \texttt{act\_runner} CI runner as host services. The control machine, a laptop on the same VPN, runs ansible-core, \texttt{kubectl}, Helm, SOPS and \textit{age}, and the Python standard library is the only dependency of the trial runner. Only SSH access with \texttt{sudo} and the VPN client are prepared on the VMs by hand; everything else is installed by the bootstrap.
 
 Every component is pinned to an exact version (\autoref{tab:ImplVersions}), in the Ansible requirements and in the Argo CD Applications. An environment rebuilt months later therefore gets the same software as the one it replaces (R6), and the results of the experiments refer to known versions, which turned out to matter.
 
@@ -65,7 +65,7 @@ tools/trial-runner/             # the experiment runner (Evaluation)
 %----------------------------------------------------------------------------
 \texttt{site.yml} runs two playbooks, and one command with the inventory of an environment builds it from a fresh VM: \texttt{ansible-playbook -i inventories/dev/hosts.yml site.yml}.
 
-The first playbook runs the official k3s Ansible collection with a single host in the server group and no agents, which creates a single-node cluster. Traefik is disabled with \texttt{--disable traefik}, ServiceLB stays enabled. The cluster token is read from the encrypted secrets, and the cluster's kubeconfig is merged into the control machine's under the context \texttt{k3s-dev}. Gitea's registry serves only plain HTTP, which the container runtime of k3s refuses by default; a \texttt{registries.yaml} in the inventory declares the registry as an HTTP mirror. k3s reads this file only at start-up, so a small play after the collection restarts k3s when the file is newer than the running process. The images are public in the registry, so no pull secret is needed.
+The first playbook runs the official k3s Ansible collection with a single host in the server group and no agents, which creates a single-node cluster. Traefik is disabled with \texttt{--disable traefik}, ServiceLB stays enabled. The cluster token is read from the encrypted secrets, and the cluster's kubeconfig is merged into the control machine's under the context \texttt{k3s-dev}. Gitea's registry serves only plain HTTP, so a \texttt{registries.yaml} in the inventory declares it as an HTTP mirror. The images are public in the registry, so no pull secret is needed.
 
 The second playbook runs the role \texttt{argocd\_bootstrap} on the control machine. The encrypted inventory files are decrypted in memory by the SOPS variables plugin of Ansible, so no plaintext secret is ever written to disk. The role creates the namespaces and the three Secrets of \autoref{sec:DesignLayers}, with \texttt{no\_log} so that their values do not appear in Ansible's output, and installs Argo CD with Helm. Argo CD runs with single replicas, in insecure mode, because TLS is terminated at the Istio gateway in front of it. Finally, the role applies the root Application, which points at \texttt{gitops/clusters/dev/}.
 
@@ -75,27 +75,7 @@ The second playbook runs the role \texttt{argocd\_bootstrap} on the control mach
 %----------------------------------------------------------------------------
 The root Application uses the app-of-apps pattern: the manifests it applies are themselves Applications, one per component~\cite{ArgoCDBootstrap}. Adding a component means adding one file to \texttt{gitops/clusters/dev/}, and deleting the file removes it, because pruning is enabled. All Applications sync automatically and heal themselves.
 
-The components depend on each other through their custom resource definitions: a VirtualService can only be created after Istio has installed its CRDs, and a Rollout after Argo Rollouts. Sync waves order the Applications (\autoref{tab:ImplWaves})~\cite{ArgoCDSyncWaves}. By default, however, Argo CD considers a child Application healthy as soon as it exists, so the waves would not wait for anything. A custom health check, a short Lua script in the Argo CD configuration, makes the health of an Application equal to the health of its resources, and only then does each wave wait for the previous one to become healthy.
-
-\begin{table}[ht]
-	\footnotesize
-	\centering
-	\begin{tabular}{ c p{4.6cm} p{6.8cm} }
-		\toprule
-		Wave & Applications & Provides \\
-		\midrule
-		0 & cert-manager & certificate CRDs and controller \\
-		1 & istio-base & Istio CRDs \\
-		2 & istiod & mesh control plane \\
-		3 & istio-ingressgateway, networking & gateway; Gateway, UI routes \\
-		4 & prometheus, grafana, kiali & metrics and dashboards \\
-		5 & argo-rollouts & Rollout CRDs and controller \\
-		6 & demo, demo-bg & the applications under test \\
-		\bottomrule
-	\end{tabular}
-	\caption{Sync waves of the platform}
-	\label{tab:ImplWaves}
-\end{table}
+The components depend on each other through their custom resource definitions: a VirtualService can only be created after Istio has installed its CRDs, and a Rollout after Argo Rollouts. Sync waves therefore order the Applications, from cert-manager and Istio through Prometheus, Grafana and Kiali to Argo Rollouts and finally the demo applications~\cite{ArgoCDSyncWaves}, and a custom health check in the Argo CD configuration makes each wave wait until the Applications of the previous one are healthy.
 
 Third-party components are installed from their Helm charts. Each such Application has two sources: the chart from its public repository, at a pinned version, and the platform repository, referenced as \texttt{\$values}, which supplies a values file~\cite{ArgoCDMultiSource}. Settings that belong to the environment rather than to the component are kept in small files such as \texttt{values-dev.yaml}, which sets, for example, a Prometheus retention of 24 hours. The applications of this work are plain manifests, organised as a Kustomize base with an overlay for the environment.
 
@@ -105,9 +85,7 @@ Two kinds of objects are changed in the cluster by someone other than Argo CD, a
 \section{Networking and access}
 \label{sec:ImplNetworking}
 %----------------------------------------------------------------------------
-The Istio ingress gateway is a Service of type \texttt{LoadBalancer}, so ServiceLB exposes it on ports 80 and 443 of the node~\cite{K3sServiceLB}. A request from the VPN to port 443 of the node passes three address translations: the host-port rule of the node forwards it to the ServiceLB pod, that pod forwards it to the cluster IP of the gateway Service, and the Service forwards it to the gateway pod. A host port is a packet-filter rule, not a listening socket, so the ports look free to tools such as \texttt{ss}, and a program on the host listening on the same port would be bypassed silently. Gitea on prgdlv-auto listens on port 3000 and is therefore not affected.
-
-In \texttt{istio-system}, the networking Application creates the \texttt{Gateway} for \texttt{dev.internal} and \texttt{*.dev.internal}. The names are resolved by NetBird's DNS: \texttt{*.dev.internal} points to the development VM. \autoref{tab:ImplUIs} lists the user interfaces, all routed through the same gateway.
+The Istio ingress gateway is a Service of type \texttt{LoadBalancer}, so ServiceLB exposes it on ports 80 and 443 of the node~\cite{K3sServiceLB}. In \texttt{istio-system}, the networking Application creates the \texttt{Gateway} for \texttt{dev.internal} and \texttt{*.dev.internal}. The DNS of the VPN resolves \texttt{*.dev.internal} to the development VM. \autoref{tab:ImplUIs} lists the user interfaces, all routed through the same gateway.
 
 \begin{table}[ht]
 	\footnotesize
@@ -128,10 +106,6 @@ In \texttt{istio-system}, the networking Application creates the \texttt{Gateway
 	\caption{Services exposed by the platform}
 	\label{tab:ImplUIs}
 \end{table}
-
-After the first deployment, \texttt{https://app.dev.internal} answered on the VM itself, but from the control machine ports 80 and 443 timed out, while the Kubernetes API on port 6443 of the same address worked. The cause lies in where the packets are rewritten. The host-port rule translates the destination to a pod address \emph{before} the kernel's routing decision, so a request to the gateway counts as forwarded traffic, whereas the API server listens on the host and its packets stay local. NetBird installs its own packet filter, which accepts local traffic from permitted peers but drops forwarded traffic arriving from the VPN unless the peer has been declared a routing peer for the destination network. An accept rule in another table, such as the one k3s adds, cannot override a drop in NetBird's table. The default is reasonable: without it, any host that runs Kubernetes or Docker, which enable IP forwarding, would expose its internal networks to every peer.
-
-Three fixes were possible. Disabling NetBird's firewall on the VM would have opened every port of the VM to every peer. Running the gateway in the host network would avoid the translation altogether, but would bind Envoy directly to the host's ports. The chosen fix declares the pod network of the cluster, \texttt{10.42.0.0/16}, as a NetBird network with the VM as its routing peer, and allows the control machine to reach it~\cite{NetBirdNetworks}. NetBird then marks these packets as permitted, and all other forwarded traffic stays blocked.
 
 %----------------------------------------------------------------------------
 \section{Observability}
