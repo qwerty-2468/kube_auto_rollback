@@ -42,7 +42,7 @@ The memory budget of 8\,GB per VM held. Before the dashboards were added, the no
 \section{Repositories}
 \label{sec:ImplRepos}
 %----------------------------------------------------------------------------
-The work lives in two Git repositories on Gitea. The application repository, \texttt{demo}, contains the demo application, its Dockerfile and its CI workflow. The platform repository, \texttt{rollback-platform}, contains everything else; its layout follows the two layers of the design (\autoref{lst:ImplLayout}). The bootstrap and the GitOps manifests share one repository; I considered separating them but judged it not worth the effort for the purpose of this project.
+The work lives in two Git repositories on Gitea. The application repository, \texttt{demo}, contains the demo application, its Dockerfile and its CI workflow. The platform repository, \texttt{rollback-platform}, contains everything else; its layout follows the two layers of the design (\autoref{lst:ImplLayout}). The bootstrap and the GitOps manifests share one repository; I considered separating them but judged it not worth the effort for the purpose of this project. A copy of both repositories, together with the source of this thesis, is available at \url{https://github.com/qwerty-2468/kube_auto_rollback}.
 
 \begin{lstlisting}[caption={Layout of the platform repository (abridged)},label=lst:ImplLayout]
 ansible/
