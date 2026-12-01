@@ -40,7 +40,7 @@ The demo application is a small HTTP service with one replica per version. A loa
 \label{sec:EvalFaults}
 \label{sec:EvalEnvFaults}
 %----------------------------------------------------------------------------
-Each fault is a setting of the demo application (\autoref{tab:EvalFaults}), which it reads from environment variables at start-up. The CI pipeline builds a single healthy image, and a fault is a set of environment variables in the pod template of the Rollout, kept in a small Kustomize patch in the GitOps repository~\cite{KustomizePatches}, which the trial runner rewrites to start a release. Every fault also sets its own \texttt{APP\_VERSION}, so that even the healthy release F0 changes the pod template. From the platform's point of view this is the same as a new image: a rollout is triggered by any change to the pod template, and the pod-template hash is computed from the whole template~\cite{ArgoRolloutsSpec,K8sDeployment}, so a changed variable creates a new ReplicaSet and runs through every step of the strategy. None of the checks looks at the image name; they see only the behaviour of the pods. This follows two established practices: building the binary only once and promoting the same artifact through every stage~\cite{Humble10}, and keeping the configuration that varies between deploys in environment variables~\cite{TwelveFactorConfig}.
+Each fault is a setting of the demo application (\autoref{tab:EvalFaults}), read from environment variables at start-up. As described in \autoref{sec:DesignReleaseFlow}, the CI pipeline builds a single healthy image, and a fault is a set of these variables in the pod template, kept in a small Kustomize patch~\cite{KustomizePatches} that the trial runner rewrites to start a release; every fault also sets its own \texttt{APP\_VERSION}, so that even the healthy release F0 changes the pod template. This follows two established practices: building the binary only once and promoting the same artifact through every stage~\cite{Humble10}, and keeping the configuration that varies between deploys in environment variables~\cite{TwelveFactorConfig}.
 
 A fault is thus part of the version being released, and it is present from the first request on, exactly as a bug shipped in a release would be. The faults cover different kinds of failure: loud and fast (F1, F3), below a threshold (F2), noisy (F4), slow-burning (F5) and failing at start-up (F6). F2 is deliberately set below the thresholds: it shows that the platform catches only the faults that its configured thresholds can see, so the choice of the thresholds is a part of the configuration of a release, not a property of the platform. F0 is the healthy control, used to detect false alarms and to measure the cost of a release that should simply succeed.
 
@@ -68,49 +68,7 @@ A fault is thus part of the version being released, and it is present from the f
 \subsection{Detection mechanisms}
 \label{sec:EvalMechanisms}
 %----------------------------------------------------------------------------
-Three mechanisms can protect user from a faulty release, and each can be switched on or off independently. When several are on, they always run in the same order: mirroring first, then the baseline comparison, then the canary steps. A blue-green release has two checks of its own, one before and one after the switch.
-
-%----------------------------------------------------------------------------
-\subsubsection{M -- traffic mirroring}
-\label{sec:EvalMechMirror}
-%----------------------------------------------------------------------------
-The new version is scaled to one pod while it receives no user traffic, and Istio copies every \texttt{GET /api/work} request to it~\cite{IstioVirtualService}. The responses of the copy are discarded, so no user ever sees them. During mirroring, the AnalysisTemplate \texttt{mirror-health} takes three measurements 20\,s apart, after a 30\,s initial delay. It measures the success rate (at least 95\,\%, no failed measurement allowed) and the 95th percentile latency (at most 300\,ms, one failure allowed) of the requests the new pods received. A failed request is always a real problem, and no user sees the new version yet, so a single bad success rate stops the release. Latency is measured less precisely, because Prometheus only estimates the 95th percentile, so one value above 300 ms may be a measurement error and is tolerated once. It has no memory check, because mirroring lasts only about 70\,s.
-
-%----------------------------------------------------------------------------
-\subsubsection{R -- relative baseline comparison}
-\label{sec:EvalMechBaseline}
-%----------------------------------------------------------------------------
-R stands for \emph{relative}: unlike every other check, it does not judge the new version against fixed thresholds but against the old version. An Argo Rollouts \emph{experiment} step starts two fresh pods side by side for three minutes, a \emph{baseline} running the stable version and a \emph{canary} running the new one, and sends 10\,\% of the users to each~\cite{ArgoRolloutsExperiment}. The AnalysisTemplate \texttt{canary-vs-baseline} compares the two every 20\,s: the canary's 5xx ratio may exceed the baseline's by at most 5 percentage points, its p95 latency by at most 100\,ms, and its memory growth by at most 0.05\,MiB/s. Because both pods start at the same moment, effects of start-up, such as the initial memory allocation, cancel out in the difference.
-
-%----------------------------------------------------------------------------
-\subsubsection{C -- canary steps}
-\label{sec:EvalMechCanary}
-%----------------------------------------------------------------------------
-The canary receives 10\,\% of the users for one minute, then 50\,\% for one minute, before being promoted. A background analysis, \texttt{canary-health}, runs during these steps and checks the success rate (at least 95\,\%) and the p95 latency (at most 300\,ms) every 30\,s, with one failure allowed, and the memory growth (at most 0.05\,MiB/s) every 30\,s after a 90\,s delay, with no failure allowed. These are \emph{absolute} thresholds, applied to the new version on its own.
-
-%----------------------------------------------------------------------------
-\subsubsection{Blue-green: preview and switch}
-\label{sec:EvalMechBlueGreen}
-%----------------------------------------------------------------------------
-The blue-green variant of the demo application uses a separate Rollout with an active and a preview Service~\cite{ArgoRolloutsBlueGreen}. The new version first starts behind the preview Service, which receives no user traffic. A pre-promotion analysis runs while it is there; when it passes, all users are switched to the new version at once. A post-promotion analysis then watches the now active version and aborts the release, switching the users back, if it fails. The old version keeps running for 300\,s after the switch, so the switch back is instant.
-
-%----------------------------------------------------------------------------
-\subsubsection{Pre -- pre-promotion analysis on a load Job}
-\label{sec:EvalMechPre}
-%----------------------------------------------------------------------------
-The pre-promotion analysis \texttt{preview-load} is the blue-green counterpart of mirroring. Since the preview receives no requests, a Kubernetes Job started by the analysis~\cite{ArgoRolloutsJob} generates them: for 60\,s it sends the same request at the same pace as the user load generator to the preview Service, about 265 requests in all. The Job never fails because of an answer; it only produces load. Two metrics of the same analysis, which run in parallel with the Job, judge the new pods with the same queries, thresholds and timing as \texttt{mirror-health}. Like mirroring, it has no memory check.
-
-%----------------------------------------------------------------------------
-\subsubsection{Post -- post-promotion analysis}
-\label{sec:EvalMechPost}
-%----------------------------------------------------------------------------
-\texttt{bg-post-promotion} checks the success rate and the p95 latency of the new version under 100\% of user traffic six times, 20\,s apart after 30\,s, with one failure allowed, and its memory growth four times after a 90\,s delay, with no failure allowed. The analysis lasts about two and a half minutes.
-
-%----------------------------------------------------------------------------
-\subsubsection{The progress deadline}
-\label{sec:EvalMechDeadline}
-%----------------------------------------------------------------------------
-Independently of the strategy, every Rollout sets \texttt{progressDeadlineSeconds: 120} and \texttt{progressDeadlineAbort: true}~\cite{ArgoRolloutsSpec}. If a release makes no progress for 120\,s, for example because its pods never become Ready, the controller should abort it. This is a property of the Rollout, not a step, so it is part of every strategy including the controls.
+The experiments use the mechanisms of \autoref{sec:DesignMechanisms} with the parameters given there, abbreviated as follows: M for traffic mirroring with \texttt{mirror-health}, R for the relative baseline comparison with \texttt{canary-vs-baseline}, and C for the canary steps with \texttt{canary-health}; in blue-green, pre and post for the pre-promotion analysis \texttt{preview-load} on a load Job and the post-promotion analysis \texttt{bg-post-promotion}. When several mechanisms are on, they run in the order M, R, C. The progress deadline of 120\,s is part of every strategy, including the controls.
 
 %----------------------------------------------------------------------------
 \subsection{Strategies}
@@ -145,8 +103,6 @@ The strategies (\autoref{tab:EvalStrategies}) test every mechanism on its own, a
 	\caption{The strategies}
 	\label{tab:EvalStrategies}
 \end{table}
-
-Before a blue-green switch, the check needs requests to measure. In a canary release, Argo Rollouts can copy the real users' requests to the new version, because the canary strategy controls the routes of the VirtualService and has a mirroring step~\cite{ArgoRolloutsTraffic}. The blue-green strategy has neither: it switches the selectors of its two Services and leaves the routes alone. A mirror route to the preview Service could be written into Git by hand, but between releases the preview Service selects the same pods as the active one, so a permanent mirror would double their load, and the strategy cannot switch a route on only for the pre-promotion phase. Generating the traffic is the established alternative: Flagger, for instance, comes with a load testing service that generates traffic during the analysis of a workload that receives none~\cite{FlaggerWebhooks}, and its blue-green strategy runs load tests against the new pods before the switch~\cite{FlaggerStrategies}. I used a Job started by the analysis itself, so that the load exists only during the analysis of each release and needs no other component. In the canary, a Job would add nothing: mirroring already provides real requests, which are more representative than any generated ones.
 
 The parameters of each mechanism (durations, weights, intervals and thresholds) are the same in every strategy, so any difference between two strategies comes only from the mechanisms that differ between them. The strategies are implemented as Kustomize components~\cite{KustomizeComponents}, one per strategy, each of which removes or replaces the parts of the default Rollout that the strategy does not use. The Kustomize component of the default strategy is empty, so the default configuration is tested exactly as it is deployed. Switching the strategy changes a single line of the overlay.
 
@@ -264,9 +220,7 @@ First, validation runs exercised the runner, the blue-green strategies and the b
 
 The pre-promotion analysis counts against the progress deadline. The first version of the load Job sent requests for 90\,s, so that the last measurement of the analysis would still have a full minute of load in its window. The healthy release under B2 was then aborted by the progress deadline, 121\,s after it started, while the analysis was still running. In a blue-green release, the time spent in the pre-promotion analysis counts towards \texttt{progressDeadlineSeconds}: the pod start-up and the 90\,s of load together exceeded 120\,s. The load had to be shortened to 60\,s, which still covers the last measurement window, and limited the Job to 90\,s with \texttt{activeDeadlineSeconds}; the repeated run was promoted after 89\,s. The consequence for a real setup is that a longer pre-promotion analysis requires a longer progress deadline, which in turn makes the deadline slower to stop a version that never starts.
 
-One run was measured before Prometheus had collected its last requests. Prometheus collects the counters of the pods only every 10\,s, so the newest requests reach it with a delay. In one validation run under B0, the release finished only 11\,s after it started, and the runner queried Prometheus right away. Prometheus had not yet collected anything from the new pods, so the run reported no user requests at all, although the faulty version had already served users. The runner now waits until the measurement window has ended, 30\,s after the release, plus a short margin. Measured this way, the same run counted 43 user requests, 20 of which failed.
-
-The F5 trial under S2 reported a negative number of failed user requests. The counters of Prometheus only ever grow, so the runner counts the failed requests of a release as the counter at the end of the window minus the counter before it, and it finds the pods of the new version by their pod-template hash. An interrupted run had left an earlier F5 pod behind, which had already served many requests. Because the same fault settings give the same pod template, this old pod had the same hash as the new one. I discarded the run and repeated it once the old pod had been gone for more than 300\,s; the repetition was promoted with no failed request, as expected. The solution was therefore only this wait, and the counting itself was not changed.
+Two further problems of the runner were fixed in these runs. One run under B0 was measured before Prometheus had scraped the new pods and reported no user requests at all; the runner now waits until the measurement window has ended, after which the same run counted 43 user requests, 20 of them failed. In one trial, a pod left behind by an interrupted run had the same pod-template hash as the new version and distorted its counters; the trial was repeated once the old pod was gone.
 
 %----------------------------------------------------------------------------
 \subsection{Detection}
@@ -339,7 +293,7 @@ The results show the following:
 
 In the combined strategies, the leak was caught late: after 167\,s in S4 and 162\,s in B3. The time counts from the first mirrored or Job request, so it includes the 70--75\,s of mirroring or pre-promotion, which have no memory check and let the leak through. After that, the canary and the post-promotion analysis needed as long as they do on their own, in S1 and B1. The memory check of the post-promotion analysis waits 90\,s before its first measurement, so that the normal memory growth of a freshly started pod is not mistaken for a leak.
 
-\autoref{fig:EvalScatter} plots the detected runs by time to detect and exposure. They fall into one group per mechanism: mirroring and the pre-promotion analysis at 0\,\%, the baseline comparison and the canary at 10\,\% (the canary at 50\,\% for the leak), and the post-promotion analysis at 100\,\%. Only the checks before the users see the new version detect a fault without exposing anyone, and neither of them caught the leak. The positions of the points follow from the configured timings and steps of the strategies, so with other values they would move; the pattern, however, does not depend on them. Each mechanism has a fixed exposure, and the checks that expose no user cover only the loud faults, while the leak is caught only under real traffic. In the figure, the points of the pre-promotion analysis (0\,\%) and of the canary (10\,\%) are drawn slightly lower and higher, so that they do not hide the points of mirroring and of the baseline comparison, and the points at 162--167\,s are F5 under S4 and B3, counted from the first mirrored or Job request.
+\autoref{fig:EvalScatter} plots the detected runs by time to detect and exposure. They fall into one group per mechanism: mirroring and the pre-promotion analysis at 0\,\%, the baseline comparison and the canary at 10\,\% (the canary at 50\,\% for the leak), and the post-promotion analysis at 100\,\%. Only the checks before the users see the new version detect a fault without exposing anyone, and neither of them caught the leak. The positions of the points follow from the configured timings and steps of the strategies, so with other values they would move; the pattern, however, does not depend on them. Each mechanism has a fixed exposure, and the checks that expose no user cover only the loud faults, while the leak is caught only under real traffic.
 
 \begin{figure}[ht]
 	\centering
@@ -365,7 +319,7 @@ In the combined strategies, the leak was caught late: after 167\,s in S4 and 162
 			\addlegendentry{post (bg-post-promotion)}
 		\end{axis}
 	\end{tikzpicture}
-	\caption{Detected faults F1--F5 by time to detect and by the highest share of users exposed, one point per run, marked by the check that caught the fault}
+	\caption{Detected faults F1--F5 by time to detect and by the highest share of users exposed, one point per run, marked by the check that caught the fault (pre and C shifted slightly to stay visible)}
 	\label{fig:EvalScatter}
 \end{figure}
 
@@ -562,7 +516,7 @@ Abdullah and Megantara~\cite{Abdullah26} (\autoref{sec:BgRelatedWork}) ran an Ar
 Their study compared two controllers by abort time and controller CPU; this work adds how many users each mechanism exposes, and how much time it adds to a healthy release.
 
 %----------------------------------------------------------------------------
-\subsection{Choosing the Appropriate mechanism}
+\subsection{Choosing the appropriate mechanism}
 \label{sec:EvalDecisionGuide}
 %----------------------------------------------------------------------------
 No single mechanism caught every fault, and the strategies that combine complementary mechanisms (a check before the users for loud faults, and a check under real traffic or a relative check for slow ones) caught the most with the least exposure. The results suggest the following choices:

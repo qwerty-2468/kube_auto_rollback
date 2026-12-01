@@ -224,11 +224,3 @@ The canary analysis selects the canary by the Service that the gateway routed to
 %----------------------------------------------------------------------------
 The baseline comparison is built on the experiment step, which copies the pod templates of the stable and the new ReplicaSet (\texttt{specRef: stable} and \texttt{specRef: canary}), so the release under test, whether an image or a configuration, drives it like every other step. Given a weight and a Service name for each template, the controller creates the two Services and adds them to the weighted route of the VirtualService, which then splits the users between stable, baseline and canary. Two details of this setup matter for the checks. The baseline pod has the same pod template as the stable version, so it must not also be selected by the stable Service, or it would receive the stable version's share of the users as well. And the memory check selects the experiment's pods by name, so its patterns must match the names the experiment gives them, but not those of the normal canary pods.
 
-%----------------------------------------------------------------------------
-\subsection{Blue-green and the load Job}
-\label{sec:ImplBlueGreen}
-%----------------------------------------------------------------------------
-Before the switch, no user reaches the new version, so it receives no requests and there is nothing to measure. The pre-promotion analysis \texttt{preview-load} therefore has two parts. The first is a Kubernetes Job~\cite{ArgoRolloutsJob} that only generates traffic: for 60\,s it calls the preview Service every 0.2\,s, like the user load generator. It ignores the answers and always succeeds, so it never decides anything itself. The second part are the two Prometheus checks of \texttt{mirror-health}, which run at the same time, start after 30\,s and judge the new pods by the requests the Job sent them. Blue-green before the switch thus works like mirroring, with generated instead of copied requests.
-
-
-
