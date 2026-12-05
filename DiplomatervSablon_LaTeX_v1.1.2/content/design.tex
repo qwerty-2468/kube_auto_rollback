@@ -14,28 +14,21 @@ This chapter describes the design of the automated rollback platform: what it ha
 %----------------------------------------------------------------------------
 This section clarifies what the task description asks for, using the concepts of \autoref{sec:Background}, and derives the requirements of the platform from it.
 
-%----------------------------------------------------------------------------
-\subsection{Clarification of the task}
-\label{sec:DesignClarification}
-%----------------------------------------------------------------------------
 The task description asks for a GitOps-based progressive delivery pipeline on Kubernetes that detects the degradation of a new version from Prometheus metrics and rolls it back without human intervention. I interpreted its main terms as follows.
 
 \begin{itemize}
-	\item \emph{GitOps-based} means that the desired state of the cluster, including the version of every application, is kept in a Git repository, and an agent in the cluster keeps the cluster in line with it~\cite{OpenGitOps}. A release is then a commit, and the last stable state is the version that the previous commit described.
-	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, copying the traffic to the new version before any user is served by it, and the blue-green release, which switches all users at once, because they offer a different trade-off between the exposed users and the time of a release.
-	\item \emph{The metrics and threshold values that trigger a rollback} are the request success rate, the 95th percentile of the response time and the growth of the memory used by the new version, all read from Prometheus. A threshold value for each of them decides when a release is rolled back.
-	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step. The decision about the faulty commit itself, whether to revert or fix it, is deliberately left to a human.
-	\item \emph{A sample application capable of simulating faults} is a small HTTP service whose faults, such as server errors, slow responses, a memory leak or a failing readiness probe, are switched on by configuration, so that every fault can be released in exactly the same way as a real faulty version.
-	\item \emph{Evaluation under simulated degradation using load testing} means that every faulty version is released while a load generator sends a constant stream of requests to the application, so that each release is judged under the same, reproducible load.
+	\item \emph{GitOps-based} means that the desired state of the cluster, including the version of every application, is kept in a Git repository, and an agent in the cluster keeps the cluster in line with it~\cite{OpenGitOps}. A release is then a commit, so every release, and every experiment, can be traced to a commit and repeated, and the last stable state is the version that the previous commit described (R1).
+	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, copying the traffic to the new version before any user is served by it, and the blue-green release, which switches all users at once, because they offer a different trade-off between the exposed users and the time of a release (R2).
+	\item \emph{The metrics and threshold values that trigger a rollback} are the request success rate, the 95th percentile of the response time and the growth of the memory used by the new version, all read from Prometheus. A threshold value for each of them decides when a release is rolled back (R3, R4).
+	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step. The decision about the faulty commit itself, whether to revert or fix it, is deliberately left to a human (R5).
+	\item \emph{A Kubernetes test environment integrated with CI/CD tools} means a cluster built for the experiments, in which a code change is built, published and released by a CI pipeline (R6).
+	\item \emph{A sample application capable of simulating faults} is a small HTTP service whose faults, such as server errors, slow responses, a memory leak or a failing readiness probe, are switched on by configuration, so that every fault can be released in exactly the same way as a real faulty version (R7).
+	\item \emph{Evaluation under simulated degradation using load testing} means that every faulty version is released while a load generator sends a constant stream of requests to the application, so that each release is judged under the same, reproducible load (R8).
 \end{itemize}
 
 The task is about faulty releases, and this defines what the platform protects against. It protects against a faulty new version, not against the loss of a machine: the cluster is a single node, without high availability, and a lost VM is rebuilt from code. The faults it has to detect are therefore those that are part of the release itself. The demo application is stateless, so a rollback is always safe; a release that changes a database schema, which the old version might not handle, is outside the scope. Faults of the environment, such as a node under CPU pressure or a failing dependency, are a different problem, and keeping them apart keeps the experiments focused on the question of when a new version should be rolled back.
 
-%----------------------------------------------------------------------------
-\subsection{Requirements}
-\label{sec:DesignRequirements}
-%----------------------------------------------------------------------------
-The requirements in \autoref{tab:DesignRequirements} follow from this interpretation; each has a target that shows whether it is met.
+\phantomsection\label{sec:DesignRequirements}\autoref{tab:DesignRequirements} lists the resulting requirements, each with a target that restates the task and shows whether it is met.
 
 \begin{table}[ht]
 	\footnotesize
@@ -45,11 +38,11 @@ The requirements in \autoref{tab:DesignRequirements} follow from this interpreta
 		ID & Requirement & Target \\
 		\midrule
 		R1 & GitOps delivery & every release is a Git commit \\
-		R2 & Canary release & a fault reaches minimal number of the users \\
-		R3 & Detection from Prometheus metrics & within about 1--2 minutes \\
-		R4 & Threshold values & no healthy release rolled back \\
-		R5 & Automatic rollback & no manual step; within seconds \\
-		R6 & Test environment with CI/CD & rebuilt by one command \\
+		R2 & Canary release & a new version first serves only a share of the users \\
+		R3 & Detection from Prometheus metrics & the simulated degradations are detected from metrics \\
+		R4 & Threshold values & faulty versions rolled back, healthy ones not \\
+		R5 & Automatic rollback & last stable version restored without a manual step \\
+		R6 & Test environment with CI/CD & a code change built and released by CI/CD \\
 		R7 & Fault-simulating application & every fault set by configuration \\
 		R8 & Evaluation under load & same load in every trial \\
 		\bottomrule
@@ -58,15 +51,9 @@ The requirements in \autoref{tab:DesignRequirements} follow from this interpreta
 	\label{tab:DesignRequirements}
 \end{table}
 
-R1 makes the pipeline declarative: the desired state of the cluster, including the version of every application, is kept in a Git repository and applied by an agent in the cluster, so every release, and every experiment, can be traced to a commit and repeated. R2 asks for a canary release: the new version first receives only a small share of the users, so that a fault reaches as few of them as possible, and none where it can already be caught on copied traffic.
-
-R3 and R4 concern the decision. A fault must be detected from the Prometheus metrics of the new version, such as its error share, latency and memory growth, within about one to two minutes of its first request; the limit is set by the 10\,s scrape interval and by the need for enough requests to measure. The threshold values must be set so that a healthy release is never rolled back by a false alarm. R5 is the rollback itself: when a check fails, all users return to the last stable version without a manual step, within seconds of the detection. The faulty commit itself is left for a human to revert or fix.
-
-R6 requires a test environment that is built from code, with a CI pipeline that builds, publishes and releases a code change without a manual step, so that an environment can be rebuilt from a fresh VM with one command. R7 and R8 serve the evaluation: the sample application must simulate faults and performance degradation, each switched on by configuration so that a faulty version is released exactly like a real one, and every trial must run under the same generated load.
-
 R2--R4 pull in different directions. Exposing fewer users (R2) means less traffic on the new version, which makes its metrics noisier and either slower to judge (R3) or more prone to false alarms (R4). The platform has to find a balance between them, and measuring this balance is the main goal of the experiments of this work.
 
-The platform runs on two small virtual machines with 8\,GB of memory and 4 CPU cores each, reachable from outside only over SSH and without a public domain name. I designed the platform for these limits from the start; they influenced the choice of some components, such as a lightweight Kubernetes distribution, but not the rollback mechanism itself or the results of the evaluation. Finally, as is common practice, the secrets of the platform are stored neither in Git nor on disk in plaintext.
+The platform runs on two small virtual machines with 8\,GB of memory and 4 CPU cores each, reachable from outside only over SSH and without a public domain name. These limits influenced the choice of some components, such as a lightweight Kubernetes distribution, but not the rollback mechanism itself or the results of the evaluation.
 
 %----------------------------------------------------------------------------
 \section{Architecture overview}
@@ -188,7 +175,7 @@ Why the checks use Prometheus metrics, and not logs or traces, is discussed in \
 \subsection{Dashboards}
 \label{sec:DesignDashboards}
 %----------------------------------------------------------------------------
-The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Like every user interface of the platform, both are reached by name through the Istio gateway over the VPN, so no port forwarding is needed and the services stay private. Both therefore run without login for viewers; Kiali is additionally read-only, since any change it made to the routing would be undone by Argo CD within seconds.
+The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Like every user interface of the platform, both are reached by name through the Istio gateway over the VPN, so no port forwarding is needed and the services stay private. Both therefore run without login for viewers; Kiali is additionally read-only, since any change it made to the routing would be undone by Argo CD within seconds. Only the Argo Rollouts dashboard, which has no login either, can promote and abort a release, which is acceptable only because it is reachable from the VPN alone.
 
 %----------------------------------------------------------------------------
 \section{Release flow}
