@@ -10,7 +10,7 @@ The tools that automate this judgement are available as open-source software: co
 
 The task is to design and evaluate a GitOps-based deployment pipeline for Kubernetes that uses Prometheus metrics to detect the performance degradation of a new version and rolls the system back to its last stable state without human intervention. The pipeline focuses on canary releases; it has to be built in a Kubernetes test environment integrated with CI/CD tools, and evaluated with a sample application that simulates faults and performance degradation under load.
 
-The goal of the design is a platform on which a faulty release is caught and reverted automatically, while it reaches as few users as possible and healthy releases are left alone. The goal of the evaluation is to measure how well this works: which detection mechanism catches which kind of fault, how many users each exposes to a faulty version, and how much time and resources each adds to a release of a healthy version.
+The goal of the design is a platform on which a faulty release is caught and reverted automatically, while it reaches as few users as possible and healthy releases are not reverted. The goal of the evaluation is to measure how well this works: which detection mechanism catches which kind of fault, how many users each exposes to a faulty version, and how much time and resources each adds to a release of a healthy version.
 
 The rest of the thesis is organised as follows.
 

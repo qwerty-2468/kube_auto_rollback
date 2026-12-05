@@ -124,7 +124,7 @@ The Grafana dashboard of the platform puts the signals of a release side by side
 	\label{fig:ImplGrafana}
 \end{figure}
 
-Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was taken during another release of the same faulty version, over the last 30\,s of the step at 10\,\%. The ingress gateway sends 12.2\,\% of the requests to the canary Service and 87.8\,\% to the stable one; the share differs from the set weight because Istio chooses the destination of each request at random, and 30\,s hold only about 120 requests. Each Service leads to its own version of the application \texttt{demo}, \texttt{f1-err30} and \texttt{healthy}, and the canary Service, its version and the edges between them are drawn in red, because a part of their requests fail. The panel on the right shows the request rate and the success share of all requests in the window.
+Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was taken during another release of the same faulty version, over the last 30\,s of the step at 10\,\%. The ingress gateway sends 12.2\,\% of the requests to the canary Service and 87.8\,\% to the stable one; the share differs slightly from the set weight because Istio chooses the destination of each request at random, and 30\,s hold only about 120 requests. Each Service leads to its own version of the application \texttt{demo}, \texttt{f1-err30} and \texttt{healthy}, and the canary Service, its version and the edges between them are drawn in red, because a part of their requests fail. The panel on the right shows the request rate and the success share of all requests in the window.
 
 \begin{figure}[ht]
 	\centering
