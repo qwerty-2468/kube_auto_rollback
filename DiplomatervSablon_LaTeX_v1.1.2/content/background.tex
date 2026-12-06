@@ -2,7 +2,19 @@
 \chapter{Background}
 \label{sec:Background}
 %----------------------------------------------------------------------------
-This chapter introduces the concepts and tools on which an automated rollback on Kubernetes can be built. It starts with the problem itself, how a release can be made safe, then covers Kubernetes, which runs the application, and GitOps, which keeps the cluster in line with a Git repository. A GitOps repository has to hold secrets too. The last sections describe what detects and reverts a faulty release: the Istio service mesh, which controls and measures the traffic, the tools that automate progressive delivery on Kubernetes, among them Argo Rollouts, and Prometheus with its metrics, on which the decision is based. The chapter closes with related work.
+This chapter introduces the concepts and tools on which an automated rollback on Kubernetes can be built. It starts with Kubernetes, which runs the application, then covers the problem itself, how a release can be made safe, and GitOps, which keeps the cluster in line with a Git repository. A GitOps repository also has to hold secrets. The last sections describe what detects and reverts a faulty release: the Istio service mesh, which controls and measures the traffic, the tools that automate progressive delivery on Kubernetes, among them Argo Rollouts, and Prometheus with its metrics, on which the decision is based. The chapter closes with related work.
+
+%----------------------------------------------------------------------------
+\section{Kubernetes}
+\label{sec:BgKubernetes}
+%----------------------------------------------------------------------------
+Kubernetes manages containerised applications on a cluster of machines. Its interface is declarative: a user stores objects in the API server that describe the desired state, and \emph{controllers} compare this state with the actual state of the cluster in a loop and act to bring the two together~\cite{K8sControllers}. GitOps agents and progressive delivery controllers are such controllers as well.
+
+The smallest unit of a workload is the \emph{pod}, one or more containers that are scheduled together and share a network address. Pods are not created by hand but from a \emph{pod template}. A \emph{ReplicaSet} keeps a given number of pods of one template running, and a \emph{Deployment} manages ReplicaSets: when its pod template changes, it creates a new ReplicaSet and moves the replicas from the old one to the new one, which is the rolling update. Each ReplicaSet labels its pods with a hash of their template, the \texttt{pod-template-hash}, so the pods of two versions can always be told apart~\cite{K8sDeployment}.
+
+A \emph{Service} gives a set of pods, selected by their labels, one stable name and address, and distributes the connections among them~\cite{K8sService}. Only pods that are \emph{Ready} receive traffic. Readiness is reported by a \emph{readiness probe}, a periodic check that the kubelet runs against the container, for example an HTTP request to a health endpoint; a pod whose probe fails is removed from the Service until it recovers~\cite{K8sProbes}.
+
+Kubernetes can be extended with \emph{custom resources}, new object types defined by a CustomResourceDefinition, together with a controller that implements their behaviour~\cite{K8sCRD}. Argo CD~\cite{ArgoCD}, Argo Rollouts~\cite{ArgoRollouts}, Istio~\cite{IstioArchitecture} and cert-manager~\cite{CertManager} all work this way, so they are configured with the same objects and tools as the cluster itself.
 
 %----------------------------------------------------------------------------
 \section{Releasing software safely}
@@ -18,9 +30,9 @@ Restoring the previous version, a \emph{rollback}, is attractive because it need
 \subsection{Deployment strategies}
 \label{sec:DeploymentStrategies}
 %----------------------------------------------------------------------------
-The simplest strategy, \emph{recreate}, stops the old version and starts the new one, with downtime in between. The built-in Kubernetes Deployment uses a \emph{rolling update} by default: it replaces old pods with new ones in batches, limited by the \texttt{maxSurge} and \texttt{maxUnavailable} parameters~\cite{K8sDeployment}. A pod only receives traffic once its readiness probe succeeds, so a version that does not start is stopped early. A version that starts but returns errors or responds slowly, however, is rolled out to every pod. If the update does not finish within \texttt{progressDeadlineSeconds}, Kubernetes marks it as failed, but it does not roll it back.
+The simplest strategy, \emph{recreate}, stops the old version and starts the new one, with downtime in between. The built-in Kubernetes Deployment uses a \emph{rolling update} by default: it replaces old pods with new ones in batches, limited by the \texttt{maxSurge} and \texttt{maxUnavailable} parameters~\cite{K8sDeployment}. A pod only receives traffic once its readiness probe succeeds, so a version that does not start never receives traffic, and the update stalls while the old pods keep serving. A version that starts but returns errors or responds slowly, however, is rolled out to every pod. If the update makes no progress for \texttt{progressDeadlineSeconds}, Kubernetes marks it as failed, but it does not roll it back.
 
-\emph{Progressive delivery} strategies expose the new version gradually or behind a gate, and check its health before they go further. \autoref{tab:Strategies} compares them.
+\emph{Progressive delivery} strategies expose the new version gradually or behind a gate, and check its health before they go further. \autoref{tab:Strategies} compares them with the built-in strategies.
 
 \begin{table}[ht]
 	\footnotesize
@@ -29,8 +41,9 @@ The simplest strategy, \emph{recreate}, stops the old version and starts the new
 		\toprule
 		Strategy & Exposure of the new version & Automatic rollback \\
 		\midrule
-		Recreate & all users at once, with downtime & no \\
-		Rolling update & all users, pod by pod & no \\
+		\emph{Recreate} & all users at once, with downtime & no \\
+		\emph{Rolling update} & all users, pod by pod & no \\
+		\addlinespace
 		Blue-green & all users after a single switch & on failed checks \\
 		Canary & a growing share of users & on failed checks at any step \\
 		\bottomrule
@@ -53,19 +66,7 @@ An \emph{absolute} check compares a measurement of the new version with a fixed 
 
 A \emph{relative} check compares the new version with the old one under the same conditions. Comparing the canary with the existing stable pods is biased: those pods have been running for hours, serve most of the traffic and have warm caches, while the canary has just started. A fairer comparison starts a fresh \emph{baseline} from the old version at the same time as the canary, with the same share of the traffic, and compares the two; Argo Rollouts supports this with its experiments~\cite{ArgoRolloutsExperiment}. Kayenta, the canary analysis service of Spinnaker, compares canary and baseline with a statistical test over many metrics~\cite{Kayenta}. At Google, a central Canary Analysis Service evaluates production changes in the same way, comparing the canary with a control group; it only returns a verdict, and the release system decides whether to continue, roll back or alert a human~\cite{Davidovic18}. A relative check is robust against changes of the environment that affect both versions, but it cannot see a fault that both share.
 
-Both kinds of check face the same trade-off. Fewer users on the new version mean fewer requests per measurement, and so noisier measurements. A noisy measurement either has to be repeated, which delays the decision, or can cause a false alarm, which rolls back a healthy release. How strategies and checks resolve this trade-off in practice is the subject of the evaluation.
-
-%----------------------------------------------------------------------------
-\section{Kubernetes}
-\label{sec:BgKubernetes}
-%----------------------------------------------------------------------------
-Kubernetes manages containerised applications on a cluster of machines. Its interface is declarative: a user stores objects in the API server that describe the desired state, and \emph{controllers} compare this state with the actual state of the cluster in a loop and act to bring the two together~\cite{K8sControllers}. GitOps agents and progressive delivery controllers are such controllers as well.
-
-The smallest unit of a workload is the \emph{pod}, one or more containers that are scheduled together and share a network address. Pods are not created by hand but from a \emph{pod template}. A \emph{ReplicaSet} keeps a given number of pods of one template running, and a \emph{Deployment} manages ReplicaSets: when its pod template changes, it creates a new ReplicaSet and moves the replicas from the old one to the new one, which is the rolling update. Each ReplicaSet labels its pods with a hash of their template, the \texttt{pod-template-hash}, so the pods of two versions can always be told apart~\cite{K8sDeployment}.
-
-A \emph{Service} gives a set of pods, selected by their labels, one stable name and address, and distributes the connections among them~\cite{K8sService}. Only pods that are \emph{Ready} receive traffic. Readiness is reported by a \emph{readiness probe}, a periodic check that the kubelet runs against the container, for example an HTTP request to a health endpoint; a pod whose probe fails is removed from the Service until it recovers~\cite{K8sProbes}.
-
-Kubernetes can be extended with \emph{custom resources}, new object types defined by a CustomResourceDefinition, together with a controller that implements their behaviour~\cite{K8sCRD}. Argo CD~\cite{ArgoCD}, Argo Rollouts~\cite{ArgoRollouts}, Istio~\cite{IstioArchitecture} and cert-manager~\cite{CertManager} all work this way, so they are configured with the same objects and tools as the cluster itself.
+Both kinds of check face the same trade-off. Fewer users on the new version mean fewer requests per measurement, and so noisier measurements. A noisy measurement either has to be repeated, which delays the decision, or can cause a false alarm, which rolls back a healthy release.
 
 %----------------------------------------------------------------------------
 \section{GitOps and Argo CD}
@@ -73,13 +74,13 @@ Kubernetes can be extended with \emph{custom resources}, new object types define
 %----------------------------------------------------------------------------
 GitOps applies the declarative model of Kubernetes to the whole system and keeps the desired state in Git. The OpenGitOps project defines it by four principles~\cite{OpenGitOps}: the desired state is \emph{declarative}; it is \emph{versioned and immutable}, with a complete history; it is \emph{pulled automatically} by software agents from the source; and it is \emph{continuously reconciled}, so that the agents keep observing the actual state and correcting any difference. A change to the system is then a commit, which can be reviewed, traced and reverted, and the repository is the complete description of the cluster. Pulling is the main difference from a push-based pipeline, in which the CI system applies each change to the cluster itself and therefore needs credentials to it: with GitOps, the agent runs inside the cluster, and no outside system needs write access to it.
 
-On Kubernetes, the two GitOps agents that have graduated in the Cloud Native Computing Foundation, both in 2022, are Argo CD and Flux~\cite{CNCFArgo,CNCFFlux}. Flux is a set of controllers, each responsible for one task, such as fetching the sources or applying Kustomize overlays and Helm charts; it is operated through its custom resources and command-line tool, without a graphical interface of its own~\cite{FluxCD}. Argo CD is described below. Both are also available in vendor-supported distributions; Red Hat, for example, ships Argo CD as the engine of Red Hat OpenShift GitOps~\cite{OpenShiftGitOps}.
+On Kubernetes, the two GitOps agents that have graduated in the Cloud Native Computing Foundation, both in 2022, are Argo CD and Flux~\cite{CNCFArgo,CNCFFlux}. Flux is a set of controllers, each responsible for one task, such as fetching the sources or applying Kustomize overlays and Helm charts; it is operated through its custom resources and command-line tool, without a graphical interface of its own~\cite{FluxCD}. Argo CD is described below.
 
 Argo CD is a GitOps controller for Kubernetes~\cite{ArgoCD}. Its central object, the \emph{Application}, connects a path of a Git repository with a namespace of a cluster. Argo CD renders the manifests of the path, compares them with the live objects and reports two states: whether the cluster matches Git (\emph{Synced} or \emph{OutOfSync}), and whether the objects work (\emph{Healthy}, \emph{Progressing} or \emph{Degraded}). With automated sync, it applies every new commit by itself; with \emph{self-heal}, it also reverts changes made directly in the cluster, and with \emph{prune}, it deletes objects that were removed from Git~\cite{ArgoCDAutoSync}. A single root Application whose manifests are themselves Applications, the \emph{app of apps} pattern, lets one object bring up a whole cluster~\cite{ArgoCDBootstrap}.
 
 The manifests in the repository are rarely written out in full for every environment. Kustomize builds them from a \emph{base} and \emph{overlays} that patch it~\cite{KustomizePatches}, and its \emph{components} are reusable groups of patches that an overlay can switch on~\cite{KustomizeComponents}. Helm packages an application as a \emph{chart}, a set of templates rendered from a file of values~\cite{Helm}. Argo CD can render both, so third-party software is installed from its chart and configured by a values file in Git.
 
-For a release, GitOps and automatic rollback interact. A release starts with a commit that changes the version in Git. When the delivery controller detects a fault, it returns the traffic to the old version within seconds, but Git still declares the new one; Argo CD shows the Application as Synced but Degraded. The rollback is only complete when a further commit restores the previous version, so that Git and the cluster agree again.
+For a release, GitOps and automatic rollback interact. A release starts with a commit that changes the version in Git. When the delivery controller detects a fault, it returns the traffic to the old version within seconds, but Git still declares the new one; Argo CD shows the Application as Synced but Degraded. The rollback is only complete when a further commit restores the previous version, so that the cluster matches Git again.
 
 %----------------------------------------------------------------------------
 \section{Secrets in a GitOps repository}
@@ -87,7 +88,7 @@ For a release, GitOps and automatic rollback interact. A release starts with a c
 %----------------------------------------------------------------------------
 If Git is the complete description of the cluster, it should also hold the secrets, but a Kubernetes Secret is only base64-encoded~\cite{K8sSecrets}, and a plaintext value in a repository is readable in every copy of its history. The usual solutions either let an operator in the cluster decrypt the secret, as Sealed Secrets does~\cite{SealedSecrets}, or decrypt it while the manifests are rendered~\cite{ArgoCDSecrets}.
 
-Ansible Vault encrypts whole files with a shared password~\cite{AnsibleVault}. SOPS~\cite{SOPS} encrypts each value of a YAML file separately for one or more public keys, for example an \textit{age} key~\cite{Age}, so the file stays readable and a diff shows which secret changed. Such files can be decrypted where they are applied, for example by Ansible~\cite{CommunitySops}, so that the GitOps agent never sees the values.
+Ansible Vault encrypts whole files with a shared password~\cite{AnsibleVault}. SOPS (Secrets OPerationS)~\cite{SOPS} encrypts each value of a YAML file separately for one or more public keys, for example a key of the \textit{age} encryption tool~\cite{Age}, so the file stays readable and a diff shows which secret changed. Such files can be decrypted where they are applied, for example by Ansible~\cite{CommunitySops}, so that the GitOps agent never sees the values.
 
 %----------------------------------------------------------------------------
 \section{Service mesh: Istio}
@@ -103,32 +104,15 @@ The proxies also measure every request. Without any change to the application, e
 \section{Automated rollback tools for Kubernetes}
 \label{sec:BgRolloutTools}
 %----------------------------------------------------------------------------
-Several tools automate progressive delivery on Kubernetes. They differ in what they manage, in how a release is described and in how its health is judged; \autoref{tab:BgRolloutTools} summarises them.
+Several tools automate progressive delivery on Kubernetes. They differ in what they manage, in how a release is described and in how its health is judged.
 
-The Kubernetes Deployment itself, as described above, marks a rolling update that makes no progress as failed, but does not roll it back; returning to the previous ReplicaSet, with \texttt{kubectl rollout undo}, is a manual step~\cite{K8sDeployment}. Argo Rollouts replaces the Deployment with its own Rollout resource, whose release is an explicit list of steps, and judges the health of a release by analyses that query a metric provider~\cite{ArgoRollouts}. It belongs to the Argo project, like Argo CD, and Red Hat supports it in production as part of OpenShift GitOps~\cite{OpenShiftGitOps113}.
+The Kubernetes Deployment itself, as described above, marks a rolling update that makes no progress as failed, but does not roll it back; returning to the previous ReplicaSet, with \texttt{kubectl rollout undo}, is a manual step~\cite{K8sDeployment}. Argo Rollouts replaces the Deployment with its own Rollout resource, whose release is an explicit list of steps, and judges the health of a release by analyses that query a metric provider~\cite{ArgoRollouts}. It belongs to the Argo project, like Argo CD.
 
 Flagger~\cite{Flagger}, part of the Flux project, leaves the Deployment in place and is configured by a Canary resource that references it. It creates a copy of the Deployment, with the suffix \texttt{-primary}, that serves as the stable version, together with the Services for both versions, and derives the steps of a release from parameters such as the step weight, the maximum weight and the interval of the checks~\cite{FlaggerHowItWorks,FlaggerStrategies}. Webhooks call external tests during a release, and a bundled load tester generates traffic for workloads that receive none~\cite{FlaggerWebhooks}.
 
 Spinnaker is a multi-cloud continuous delivery platform that runs outside the cluster. Its pipelines deploy to Kubernetes, and a canary stage uses Kayenta to compare the canary and a baseline statistically~\cite{SpinnakerCanary}. It offers the most elaborate analysis of the three, but it is a large platform of its own, and it is not a GitOps tool: the pipeline pushes the changes into the cluster.
 
 The next section describes Argo Rollouts in more detail.
-
-\begin{table}[ht]
-	\footnotesize
-	\centering
-	\begin{tabular}{ p{3.0cm} p{3.6cm} p{3.6cm} p{3.0cm} }
-		\toprule
-		\raggedright Tool & \raggedright Release described by & \raggedright Health judged by & \raggedright Runs \tabularnewline
-		\midrule
-		\raggedright Kubernetes Deployment & \raggedright rolling-update parameters & \raggedright readiness probes only & \raggedright built in \tabularnewline
-		\raggedright Argo Rollouts & \raggedright Rollout resource, explicit steps & \raggedright analyses on metric providers & \raggedright controller in the cluster \tabularnewline
-		\raggedright Flagger & \raggedright Canary resource, parameters & \raggedright metric checks and webhooks & \raggedright controller in the cluster \tabularnewline
-		\raggedright Spinnaker with Kayenta & \raggedright pipeline stages & \raggedright statistical comparison & \raggedright platform outside the cluster \tabularnewline
-		\bottomrule
-	\end{tabular}
-	\caption{Tools for automated progressive delivery on Kubernetes}
-	\label{tab:BgRolloutTools}
-\end{table}
 
 %----------------------------------------------------------------------------
 \section{Progressive delivery with Argo Rollouts}
@@ -172,14 +156,14 @@ When a Rollout is aborted, all traffic returns to the stable version, the new po
 %----------------------------------------------------------------------------
 Prometheus is a monitoring system that stores metrics as time series, each identified by a metric name and a set of labels~\cite{PromOverview}. It \emph{pulls} the metrics: at a fixed scrape interval, it reads the current values from an HTTP endpoint of each target, for example from the Istio proxies and from the container metrics of the kubelet. A \emph{counter} only grows, such as the number of requests served; a \emph{histogram} counts the observations, such as request durations, in buckets with fixed upper bounds~\cite{PromMetricTypes}.
 
-Queries are written in PromQL~\cite{PromQL}. The function \texttt{rate} turns a counter into a per-second rate over a time window, and labels select and group the series, for example the requests of one version. \autoref{lst:SuccessRate} shows a success-rate metric of an AnalysisTemplate. The query divides the rate of the canary's non-5xx responses by the rate of all its responses over the last minute, and the measurement fails if the result is below 95\,\%. With \texttt{failureLimit: 1}, one failed measurement is tolerated and the second one aborts the release, so that a single noisy measurement does not roll back a healthy version.
+Queries are written in PromQL~\cite{PromQL}. The function \texttt{rate} turns a counter into a per-second rate over a time window, and labels select and group the series, for example the requests of one version. \autoref{lst:SuccessRate} shows a success-rate metric of an AnalysisTemplate. The query divides the rate of the canary's non-5xx responses by the rate of all its responses over the last minute, and the measurement fails if the result is empty or below 95\,\%. With \texttt{failureLimit: 1}, one failed measurement is tolerated and the second one aborts the release, so that a single noisy measurement does not roll back a healthy version.
 
 \begin{lstlisting}[float=!ht,caption={A success-rate metric of an AnalysisTemplate},label=lst:SuccessRate]
 - name: success-rate
   interval: 30s
   initialDelay: 30s
   failureLimit: 1
-  successCondition: result[0] >= 0.95
+  successCondition: len(result) > 0 && result[0] >= 0.95
   provider:
     prometheus:
       address: http://prometheus-server.monitoring.svc.cluster.local
@@ -196,7 +180,7 @@ The request metrics of the Istio sidecars have several advantages for such check
 
 The drawback of metrics is that they summarise many requests into a few numbers. Prometheus stores how many requests there were, how many failed and how many fell into each bucket of the latency histogram, but not the individual requests. Counts and error ratios are therefore exact, while a percentile of the latency can only be estimated from the buckets~\cite{PromHistograms}. The individual requests are kept by logs and traces, such as the access log of the Envoy proxies~\cite{IstioAccessLogs}, but these need their own collection pipeline, store much more data, and traces are usually sampled; moreover, the built-in providers of Argo Rollouts query metric systems, so logs or traces could only be used through its generic web or Job provider or a plugin~\cite{ArgoRolloutsAnalysis}. For a decision about a release within about a minute, the aggregates are sufficient.
 
-Prometheus is usually complemented by further tools. Grafana draws dashboards from Prometheus queries, so that the time series of a release can be followed~\cite{Grafana}, and Kiali draws the traffic graph of an Istio mesh from the same metrics~\cite{Kiali}. For traces, OpenTelemetry has become the vendor-neutral standard for instrumenting applications and collecting their telemetry~\cite{OpenTelemetry}.
+Prometheus is usually complemented by further tools. Grafana draws dashboards from Prometheus queries, so that the time series of a release can be followed~\cite{Grafana}, and Kiali draws the traffic graph of an Istio mesh from the same metrics~\cite{Kiali}.
 
 %----------------------------------------------------------------------------
 \section{Related work}

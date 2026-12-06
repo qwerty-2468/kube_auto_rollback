@@ -2,10 +2,6 @@
 \chapter{Design}
 \label{sec:Design}
 %----------------------------------------------------------------------------
-% Visible marker for a decision whose original reason is not documented.
-% Every \reasontodo must be resolved (or removed) before submission.
-\providecommand{\reasontodo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
-
 This chapter describes the design of the automated rollback platform: what it has to achieve, how it is put together, and why each part looks the way it does. The chapter describes the final design; how it was built, and the problems met on the way, are the subject of \autoref{sec:Implementation}.
 
 %----------------------------------------------------------------------------
@@ -14,13 +10,13 @@ This chapter describes the design of the automated rollback platform: what it ha
 %----------------------------------------------------------------------------
 This section clarifies what the task description asks for, using the concepts of \autoref{sec:Background}, and derives the requirements of the platform from it.
 
-The task description asks for a GitOps-based progressive delivery pipeline on Kubernetes that detects the degradation of a new version from Prometheus metrics and rolls it back without human intervention. I interpreted its main terms as follows.
+I interpreted the main terms of the task description as follows.
 
 \begin{itemize}
 	\item \emph{GitOps-based} means that the desired state of the cluster, including the version of every application, is kept in a Git repository, and an agent in the cluster keeps the cluster in line with it~\cite{OpenGitOps}. A release is then a commit, so every release, and every experiment, can be traced to a commit and repeated, and the last stable state is the version that the previous commit described (R1).
-	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, copying the traffic to the new version before any user is served by it, and the blue-green release, which switches all users at once, because they offer a different trade-off between the exposed users and the time of a release (R2).
+	\item \emph{Progressive delivery with a focus on canary releases} means that a new version does not replace the old one at once: it first receives only a small share of the users, and its share grows only while its checks pass. Besides the canary, I also examined two related techniques, traffic mirroring and the blue-green release, because they offer a different trade-off between the exposed users and the time of a release (R2).
 	\item \emph{The metrics and threshold values that trigger a rollback} are the request success rate, the 95th percentile of the response time and the growth of the memory used by the new version, all read from Prometheus. A threshold value for each of them decides when a release is rolled back (R3, R4).
-	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step. The decision about the faulty commit itself, whether to revert or fix it, is deliberately left to a human (R5).
+	\item \emph{Without human intervention} means that both the detection and the rollback are automatic: when a check fails, all traffic returns to the old version without any manual step (R5).
 	\item \emph{A Kubernetes test environment integrated with CI/CD tools} means a cluster built for the experiments, in which a code change is built, published and released by a CI pipeline (R6).
 	\item \emph{A sample application capable of simulating faults} is a small HTTP service whose faults, such as server errors, slow responses, a memory leak or a failing readiness probe, are switched on by configuration, so that every fault can be released in exactly the same way as a real faulty version (R7).
 	\item \emph{Evaluation under simulated degradation using load testing} means that every faulty version is released while a load generator sends a constant stream of requests to the application, so that each release is judged under the same, reproducible load (R8).
@@ -28,38 +24,40 @@ The task description asks for a GitOps-based progressive delivery pipeline on Ku
 
 The task is about faulty releases, and this defines what the platform protects against. It protects against a faulty new version, not against the loss of a machine: the cluster is a single node, without high availability, and a lost VM is rebuilt from code. The faults it has to detect are therefore those that are part of the release itself. The demo application is stateless, so a rollback is always safe; a release that changes a database schema, which the old version might not handle, is outside the scope. Faults of the environment, such as a node under CPU pressure or a failing dependency, are a different problem, and keeping them apart keeps the experiments focused on the question of when a new version should be rolled back.
 
-\phantomsection\label{sec:DesignRequirements}\autoref{tab:DesignRequirements} lists the resulting requirements, each with a target that restates the task and shows whether it is met.
+\phantomsection\label{sec:DesignRequirements}\autoref{tab:DesignRequirements} lists the resulting requirements.
 
 \begin{table}[ht]
 	\footnotesize
 	\centering
-	\begin{tabular}{ l l l }
+	\begin{tabular}{ l l }
 		\toprule
-		ID & Requirement & Target \\
+		ID & Requirement \\
 		\midrule
-		R1 & GitOps delivery & every release is a Git commit \\
-		R2 & Canary release & a new version first serves only a share of the users \\
-		R3 & Detection from Prometheus metrics & the simulated degradations are detected from metrics \\
-		R4 & Threshold values & faulty versions rolled back, healthy ones not \\
-		R5 & Automatic rollback & last stable version restored without a manual step \\
-		R6 & Test environment with CI/CD & a code change built and released by CI/CD \\
-		R7 & Fault-simulating application & every fault set by configuration \\
-		R8 & Evaluation under load & same load in every trial \\
+		R1 & GitOps delivery \\
+		R2 & Canary release \\
+		R3 & Detection from Prometheus metrics \\
+		R4 & Threshold values \\
+		R5 & Automatic rollback \\
+		R6 & Test environment with CI/CD \\
+		R7 & Fault-simulating application \\
+		R8 & Evaluation under load \\
 		\bottomrule
 	\end{tabular}
 	\caption{Requirements of the platform}
 	\label{tab:DesignRequirements}
 \end{table}
 
-R2--R4 pull in different directions. Exposing fewer users (R2) means less traffic on the new version, which makes its metrics noisier and either slower to judge (R3) or more prone to false alarms (R4). The platform has to find a balance between them, and measuring this balance is the main goal of the experiments of this work.
+Each requirement has a target that shows whether it is met. Every release is a Git commit (R1), and a new version first serves only a share of the users (R2). The simulated degradations are detected from metrics (R3), faulty versions are rolled back and healthy ones are not (R4), and the last stable version is restored without a manual step (R5). A code change is built and released by CI/CD (R6), every fault is set by configuration (R7), and every trial runs under the same load (R8).
 
-The platform runs on two small virtual machines with 8\,GB of memory and 4 CPU cores each, reachable from outside only over SSH and without a public domain name. These limits influenced the choice of some components, such as a lightweight Kubernetes distribution, but not the rollback mechanism itself or the results of the evaluation.
+R2--R4 pull in different directions, through the trade-off of \autoref{sec:BgAnalysis}: exposing fewer users (R2) makes the metrics noisier, and so slower to judge (R3) or more prone to false alarms (R4). Measuring this balance is the main goal of the experiments of this work.
+
+The platform runs on two small virtual machines with 8\,GB of memory and 4 CPU cores each, reachable from outside only over SSH and the VPN, without a public domain name. These limits influenced the choice of some components, such as a lightweight Kubernetes distribution, but not the rollback mechanism itself or the results of the evaluation.
 
 %----------------------------------------------------------------------------
 \section{Architecture overview}
 \label{sec:DesignOverview}
 %----------------------------------------------------------------------------
-\autoref{fig:DesignOverview} shows the system that runs on three hosts. The \emph{control machine}, runs the provisioning tools and the trial runner. A second VM, \texttt{prgdlv-auto}, hosts the Git server Gitea~\cite{Gitea} together with its container registry and its CI runner, which I set up as host services outside any cluster. The cluster itself runs on \texttt{prgdlv-test}. All three are connected by a VPN, through which the platform and its user interfaces are reached by name.
+\autoref{fig:DesignOverview} shows the system that runs on three hosts. The \emph{control machine} runs the provisioning tools and the trial runner. One VM, \texttt{prgdlv-auto}, hosts the Git server Gitea~\cite{Gitea} together with its container registry and its CI runner. The cluster itself runs on the other, \texttt{prgdlv-test}. All three are connected by a VPN, through which the platform and its user interfaces are reached by name.
 
 \begin{figure}[ht]
 	\centering
@@ -107,7 +105,7 @@ The platform runs on two small virtual machines with 8\,GB of memory and 4 CPU c
 %----------------------------------------------------------------------------
 The platform is set up in two layers with a strict boundary between them. The \emph{bootstrap layer}, a pair of Ansible playbooks run from the control machine, installs Kubernetes on the VM, creates the few objects that cannot come from Git, installs Argo CD, and hands over to it by creating a single root Application. From then on, the \emph{GitOps layer} owns the cluster: everything inside it is described in the Git repository and applied by Argo CD.
 
-The boundary is placed there for two reasons. First, GitOps keeps the desired state declarative and versioned in Git, and an agent in the cluster pulls it and keeps reconciling the cluster with it~\cite{OpenGitOps}. This gives R1 for free: every change, including every release, is a commit that can be traced, reverted and cited. It also makes manual drift impossible to keep, because Argo CD's self-heal undoes it. Second, the objects that the bootstrap creates are exactly those that Git cannot hold. Argo CD cannot decrypt the encrypted secrets of the repository, so the secrets that the services need, such as passwords and keys, are decrypted by Ansible and created as Kubernetes Secrets before Argo CD starts. The applications in Git refer to these Secrets by name only. After the root Application has been applied, Ansible is never needed again until the VM is rebuilt.
+The boundary is placed there for two reasons. First, everything in the GitOps layer follows the principles of \autoref{sec:BgGitOps}: every change, including every release, is a commit (R1), and Argo CD's self-heal undoes any manual drift. Second, the objects that the bootstrap creates are exactly those that Git cannot hold. Argo CD cannot decrypt the encrypted secrets of the repository, so the secrets that the services need, such as passwords and keys, are decrypted by Ansible and created as Kubernetes Secrets before Argo CD starts. The applications in Git refer to these Secrets by name only. After the root Application has been applied, Ansible is never needed again until the VM is rebuilt.
 
 %----------------------------------------------------------------------------
 \section{Choice of components}
@@ -119,7 +117,7 @@ This section gives the reasons for the main components of the platform, one conc
 \subsection{Kubernetes distribution}
 \label{sec:DesignK8s}
 %----------------------------------------------------------------------------
-The clusters run k3s, a Kubernetes distribution packaged as a single binary that needs about half the memory of a standard installation~\cite{K3s}. Its footprint matters on an 8\,GB VM that also has to hold a service mesh, a metric store and two delivery controllers. It is also fully compliant, so Argo CD, Argo Rollouts and Istio run on it as on any other cluster; it brings what a single node needs, from the containerd runtime and the Flannel network to CoreDNS and the ServiceLB load balancer~\cite{K3s}; and its official Ansible collection installs a cluster from one playbook~\cite{K3sAnsible}, so an environment can be wiped and rebuilt from the repository.
+The cluster runs k3s, a Kubernetes distribution packaged as a single binary that needs about half the memory of a standard installation~\cite{K3s}. Its footprint matters on a small VM that also has to hold a service mesh, a metric store, a GitOps controller and a delivery controller. It is also fully compliant, so Argo CD, Argo Rollouts and Istio run on it as on any other cluster; it brings what a single node needs, from the containerd runtime and the Flannel network to CoreDNS and the ServiceLB load balancer~\cite{K3s}; and its official Ansible collection installs a cluster from one playbook~\cite{K3sAnsible}, so an environment can be wiped and rebuilt from the repository.
 Lighter local tools, such as kind or minikube, are made for short-lived clusters on a developer's machine rather than for a cluster that runs on a VM and is reached over a VPN. The price of k3s in this form is that a single server stores the cluster state in SQLite rather than etcd and has no high availability~\cite{K3s}; for the rollback logic, which runs above this layer, this makes no difference.
 
 %----------------------------------------------------------------------------
@@ -132,56 +130,50 @@ k3s comes with ServiceLB, which implements Services of type \texttt{LoadBalancer
 \subsection{Service mesh}
 \label{sec:DesignMesh}
 %----------------------------------------------------------------------------
-Istio is the core of the detection: its sidecar proxies split traffic between the stable and the canary version by weight, copy requests to the canary for mirroring, and record request metrics without any change to the application (\autoref{sec:MetricAnalysis}). Argo Rollouts supports Istio directly by rewriting the weights of a VirtualService~\cite{ArgoRolloutsIstio}. The mesh runs in sidecar mode, with sidecar injection enabled only in application namespaces. The design depends on the sidecar mode in two places: the checks read the request metrics that the new pod's own sidecar records, and the weighted routing and the mirroring of the canary are HTTP features of the proxies.
+Istio is the core of the detection: its proxies split traffic between the stable and the canary version by weight, copy requests to the canary for mirroring, and record request metrics without any change to the application (\autoref{sec:MetricAnalysis}). Argo Rollouts supports Istio directly by rewriting the weights of a VirtualService~\cite{ArgoRolloutsIstio}. The mesh runs in sidecar mode, with sidecar injection enabled only in application namespaces. The design depends on the sidecar mode in two places: the checks read the request metrics that the new pod's own sidecar records, and the weighted routing and the mirroring of the canary are HTTP features of the proxies.
 
 %----------------------------------------------------------------------------
 \subsection{Secrets}
 \label{sec:DesignSecrets}
 %----------------------------------------------------------------------------
-The secrets in Git are encrypted with SOPS for an \textit{age} key pair (\autoref{sec:BgSecrets}). Because SOPS encrypts each value separately, the Git history shows which secret changed in each commit, while Ansible Vault, the alternative built into Ansible, encrypts the file as one block and relies on one password shared by everyone. With SOPS, access is granted per person or machine by adding a public key, and the same files can be used outside Ansible. The price of SOPS is that the \textit{age} private key, kept outside the repository on the control machine, must not be lost.
+The secrets in Git are encrypted with SOPS for an \textit{age} key pair (\autoref{sec:BgSecrets}). Unlike Ansible Vault, the alternative built into Ansible, SOPS lets the Git history show which secret changed and needs no password shared by everyone. With SOPS, access is granted per person or machine by adding a public key, and the same files can be used outside Ansible.
 
 %----------------------------------------------------------------------------
 \subsection{Git, registry and CI}
 \label{sec:DesignGit}
 %----------------------------------------------------------------------------
-Argo CD pulls the repository from a Gitea instance that runs on prgdlv-auto as a standalone host service, together with its container registry and CI runner, all of which I set up for this purpose. I deliberately kept Gitea outside Kubernetes. The cluster is managed through GitOps, so its whole configuration comes from the Git server; if the Git server itself ran in the cluster, the cluster would depend on Git for its configuration and Git on the cluster for its existence, a loop in the dependency graph. A fresh cluster could then not be bootstrapped from Git, and a broken cluster would take down the source needed to repair it. Argo CD addresses Gitea by its VPN IP address rather than by name, because pods cannot be relied on to resolve the VPN's host names.
+Argo CD pulls the repository from a Gitea instance that runs on prgdlv-auto as a standalone host service, together with its container registry and CI runner, all of which I set up for this purpose. I deliberately kept Gitea outside Kubernetes. The cluster is managed through GitOps, so its whole configuration comes from the Git server; if the Git server itself ran in the cluster, the cluster would depend on Git for its configuration and Git on the cluster for its existence, a loop in the dependency graph. A fresh cluster could then not be bootstrapped from Git, and a broken cluster would take down the source needed to repair it.
 
 %----------------------------------------------------------------------------
 \subsection{GitOps controller}
 \label{sec:DesignGitOps}
 %----------------------------------------------------------------------------
-The cluster is managed by Argo CD rather than Flux, which implements the same GitOps principles (\autoref{sec:BgGitOps}). The platform is meant as a prototype for the large enterprise infrastructure I work in, where tools in production need vendor support and run on Red Hat OpenShift. Red Hat supports Argo CD as part of OpenShift GitOps~\cite{OpenShiftGitOps}, while Flux has no such distribution, and its main commercial backer, Weaveworks, closed in 2024~\cite{WeaveworksClosure}. Argo CD also shows the sync and health state of every Application in its web interface, and it belongs to the same project as Argo Rollouts.
+The cluster is managed by Argo CD rather than Flux, which implements the same GitOps principles (\autoref{sec:BgGitOps}). The platform is meant as a prototype for the large enterprise infrastructure I work in, where tools in production need vendor support and run on Red Hat OpenShift. Red Hat supports Argo CD as part of OpenShift GitOps~\cite{OpenShiftGitOps}, while Flux has no such distribution, and its main commercial backer, Weaveworks, closed in 2024~\cite{WeaveworksClosure}. Argo CD also shows the sync and health state of every Application in its web interface.
 
 %----------------------------------------------------------------------------
 \subsection{Delivery controller}
 \label{sec:DesignController}
 %----------------------------------------------------------------------------
-Argo Rollouts provides canary and blue-green releases, traffic mirroring, the experiment step and analysis with several metric providers, all as Kubernetes resources that Argo CD manages like any other~\cite{ArgoRollouts}. Flagger is a comparable progressive delivery operator (\autoref{sec:BgRolloutTools}); it would replace Argo Rollouts rather than complement it. I chose Argo Rollouts for four reasons, of which the first two were decisive:
-\begin{itemize}
-	\item Argo Rollouts has been supported by Red Hat in production as part of OpenShift GitOps since its version 1.13~\cite{OpenShiftGitOps113}, while Flagger has no such supported distribution. For the enterprise use described above, this is a precondition rather than a preference.
-	\item \emph{Integration with Argo CD.} Argo Rollouts belongs to the same project as Argo CD, the GitOps controller of the platform~\cite{ArgoCD}, so the whole platform is operated with one family of tools.
-	\item \emph{Explicit steps.} A Rollout lists the steps of a release in order: the weights, the pauses, the mirroring, the experiment and the analyses~\cite{ArgoRolloutsCanary}. The evaluation compares strategies that differ in exactly one mechanism, and with Argo Rollouts each strategy is a short Kustomize component that rewrites this list. Flagger describes a canary release by parameters, such as the step weight, the maximum weight and the interval of the checks, and derives the steps itself~\cite{FlaggerStrategies}. The order of the mechanisms is then less visible and harder to vary one at a time.
-	\item \emph{Routing kept in Git.} Argo Rollouts only changes the weights of a VirtualService that is defined in the repository~\cite{ArgoRolloutsIstio}. Flagger leaves the Deployment in place but generates further objects itself: a copy of it with the suffix \texttt{-primary}, which serves as the stable version while the original is scaled to zero, and the Services that select the two versions~\cite{FlaggerHowItWorks}. These objects are not in Git, so the state of the cluster would no longer follow from the repository alone.
-\end{itemize}
+Argo Rollouts provides canary and blue-green releases, traffic mirroring, the experiment step and analysis with several metric providers, all as Kubernetes resources that Argo CD manages like any other~\cite{ArgoRollouts}. Flagger is a comparable progressive delivery operator (\autoref{sec:BgRolloutTools}); it would replace Argo Rollouts rather than complement it. I chose Argo Rollouts because it has been supported by Red Hat in production as part of OpenShift GitOps since its release 1.13~\cite{OpenShiftGitOps113}, while Flagger has no such supported distribution. It also belongs to the same project as Argo CD, the GitOps controller of the platform~\cite{ArgoCD}, so the whole platform is operated with one family of tools.
 Flagger has two advantages: it needs no new workload resource, and it brings a load tester for workloads that receive no traffic~\cite{FlaggerWebhooks}. The platform covers the second with a Kubernetes Job that generates the load itself, and neither outweighs the reasons above.
 
 %----------------------------------------------------------------------------
 \subsection{Metrics}
 \label{sec:DesignMetrics}
 %----------------------------------------------------------------------------
-Why the checks use Prometheus metrics, and not logs or traces, is discussed in \autoref{sec:MetricAnalysis}. Prometheus runs as a standalone server, without Alertmanager, Pushgateway, node exporter and kube-state-metrics, because the checks need none of them and each would cost memory. It scrapes every 10\,s instead of the default minute. With the analysis measuring every 20--30\,s, a one-minute scrape interval would make consecutive measurements read the same data, and a rate over 30\,s would have fewer than two samples; at 10\,s, a one-minute rate window holds about six.
+Why the checks use Prometheus metrics, and not logs or traces, is discussed in \autoref{sec:MetricAnalysis}. Prometheus runs without kube-state-metrics and the other optional exporters of its chart, because the checks need none of them and each would cost memory. It scrapes every 10\,s instead of the default minute. With the analysis measuring every 20--30\,s, a one-minute scrape interval would make consecutive measurements read the same data, and a rate over 30\,s would have fewer than two samples; at 10\,s, a one-minute rate window holds about six.
 
 %----------------------------------------------------------------------------
 \subsection{Dashboards}
 \label{sec:DesignDashboards}
 %----------------------------------------------------------------------------
-The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Like every user interface of the platform, both are reached by name through the Istio gateway over the VPN, so no port forwarding is needed and the services stay private. Both therefore run without login for viewers; Kiali is additionally read-only, since any change it made to the routing would be undone by Argo CD within seconds. Only the Argo Rollouts dashboard, which has no login either, can promote and abort a release, which is acceptable only because it is reachable from the VPN alone.
+The Prometheus UI shows one query at a time, which is enough to test a query but not to follow a release, where the traffic, the error share and the latency of both versions change together over a few minutes. Two dashboards fill this gap. Grafana~\cite{Grafana} shows what happened over a period of time, which is the natural view of a release: the error rate of the canary rising, crossing the threshold, and the traffic returning to the stable version. Kiali~\cite{Kiali} draws the live traffic graph of the mesh, which shows the split between the stable and canary Services. Like every user interface of the platform, both are reached by name through the Istio gateway over the VPN, so no port forwarding is needed and the services stay private.
 
 %----------------------------------------------------------------------------
 \section{Release flow}
 \label{sec:DesignReleaseFlow}
 %----------------------------------------------------------------------------
-\autoref{fig:DesignReleaseFlow} follows one release through the platform. A release starts with a commit to the platform repository that changes the pod template of the application's Rollout. There are two such commits. A code change in the application repository is built by its CI pipeline into an image, pushed to the registry, and the pipeline then commits the new image tag into the platform repository. A configuration change, which is how the faults of the experiments are injected, edits the environment variables of the pod template directly in the platform repository. In both cases Argo CD applies the new Rollout, Argo Rollouts creates a new ReplicaSet and steers traffic to it step by step, and the analysis decides from Prometheus whether to continue.
+\autoref{fig:DesignReleaseFlow} follows one release through the platform. A release starts with a commit to the platform repository that changes the pod template of the application's Rollout. There are two kinds of such commits. A code change in the application repository is built by its CI pipeline into an image, pushed to the registry, and the pipeline then commits the new image tag into the platform repository. A configuration change, which is how the faults of the experiments are injected, edits the environment variables of the pod template directly in the platform repository. In both cases Argo CD applies the new Rollout, Argo Rollouts creates a new ReplicaSet and steers traffic to it step by step, and the analysis decides from Prometheus whether to continue.
 
 \begin{figure}[ht]
 	\centering
@@ -214,9 +206,9 @@ The Prometheus UI shows one query at a time, which is enough to test a query but
 
 The CI pipeline of the application commits the tag of each new image into the platform repository, instead of the application repository keeping its own manifests with a second Argo CD Application. The platform repository then holds the complete desired state of the cluster in one place, and every release, whatever triggered it, is one commit in one history. Recovering from a faulty release is the revert of that commit, which brings back the previous version at once, without going through the canary steps again, because the previous ReplicaSet is still the stable one.
 
-The faulty versions used in the experiments are not separate builds. The application reads its fault settings from environment variables, and a fault is a set of those variables in the pod template, kept in a small patch file of the platform repository. Argo Rollouts starts a new revision on any change of the pod template, not only on a new image, so a changed variable goes through exactly the same steps and checks as a new image would. The variables are set in the pod template itself and not taken from a ConfigMap, because a changed ConfigMap does not change the pod template and therefore would not start a release at all. For the same reason every release, including a healthy one, sets its own version label, so that it always changes the template.
+The faulty versions used in the experiments are not separate builds. The application reads its fault settings from environment variables, and a fault is a set of those variables in the pod template, kept in a small patch file of the platform repository. Argo Rollouts starts a new revision on any change of the pod template, not only on a new image, so a changed variable goes through exactly the same steps and checks as a new image would. The variables are set in the pod template itself and not taken from a ConfigMap, because a changed ConfigMap does not change the pod template and therefore would not start a release at all. For the same reason every release, including a healthy one, sets its own \texttt{APP\_VERSION}, so that it always changes the template.
 
-After an abort, Git still describes the faulty version, so the Rollout stays in the \emph{Degraded} state and no new attempt is made until Git changes. This is intended: the platform rolls the users back immediately, but leaves the decision about the faulty commit, a revert or a fix, to a human.
+After an abort, Git still describes the faulty version, so the Rollout stays \emph{Degraded} until Git changes (\autoref{sec:BgGitOps}). This is intended: the platform rolls the users back immediately, but leaves the decision about the faulty commit, a revert or a fix, to a human.
 
 %----------------------------------------------------------------------------
 \section{Detection mechanisms}
@@ -244,8 +236,6 @@ The platform has three mechanisms for its canary release, traffic mirroring, can
 \end{table}
 
 The default canary release combines two of the mechanisms, mirroring and the canary steps. Mirroring goes first, because it exposes no user at all: a release that fails on copied traffic is stopped before anyone is served by it. It cannot see slow faults, which the canary steps after it catch. The default blue-green release likewise has a check before the switch, on generated load, and one after it. \autoref{fig:DesignTimeline} shows how the phases of both default releases follow each other and how many users each exposes to the new version; the lengths of the phases in the figure are approximate.
-
-The third mechanism of the canary release, the baseline comparison, is the only \emph{relative} check, which judges the new version against a fresh copy of the old one rather than against fixed thresholds. It catches the same faults as the canary steps and costs the most time and pods, so it is not part of the default and is available as a strategy of its own.
 
 \begin{figure}[ht]
 	\centering
@@ -288,7 +278,7 @@ Every query reduces the last minute to a single number: a ratio of request rates
 
 A check must never pass because it saw nothing, for example because the routing is wrong or the canary has not received traffic yet. Every condition therefore starts with \texttt{len(result) > 0}, so that an empty result counts as a failed measurement, and the numerator of each error ratio ends with \texttt{or vector(0)}, so that a version that fails every request yields 0 instead of an empty result. To keep the guard from failing healthy releases, the first measurement waits 30\,s, until Prometheus has at least two samples of the new version in the window.
 
-Most checks tolerate one failed measurement and abort on the second (\texttt{failureLimit:~1}), so a single unlucky measurement cannot roll back a healthy release, while a persistent fault is still caught within two measurement intervals. Two kinds of checks abort on the first failure. The memory checks do, because a leak and a healthy pod are far apart (a healthy pod grows by about 0, the leak of the experiments by more than six times the limit), and because the canary lasts only about two minutes in development, too short to wait for a second failure. The success rate during mirroring does too, because no user is exposed at that point: a false alarm costs only a repeated release, while a missed fault reaches real users in the next phase.
+Most checks tolerate one failed measurement and abort on the second (\texttt{failureLimit:~1}), so a single unlucky measurement cannot roll back a healthy release, while a persistent fault is still caught within two measurement intervals. Two kinds of checks abort on the first failure. The memory checks do, because a leak and a healthy pod are far apart (a healthy pod grows by about 0, the leak of the experiments by more than six times the limit), and because the canary lasts only about two minutes, too short to wait for a second failure. The success rate during mirroring does too, because no user is exposed at that point: a false alarm costs only a repeated release, while a missed fault reaches real users in the next phase.
 
 The absolute thresholds are a success rate of at least 95\,\%, a 95th percentile latency of at most 300\,ms and a memory growth of at most 0.05\,MiB/s (3\,MiB per minute). Each lies far from the values of a healthy version (a success rate of 100\,\%, a latency of a few milliseconds and no growth), so that the noise of a healthy release cannot cross it. The latency threshold, however, lies inside a bucket of Istio's latency histogram, between 250 and 500\,ms, so its estimate is coarse; a threshold on a bucket boundary would be exact.
 
@@ -308,7 +298,7 @@ Independently of the steps, every Rollout has a progress deadline of 120\,s with
 %----------------------------------------------------------------------------
 I added mirroring in front of the canary steps and kept those unchanged, so that a fault can be caught on copied traffic before any user is routed to the new version. Istio copies requests to a second destination and discards the responses of the copy, which never reach the client~\cite{IstioMirroring}; Argo Rollouts creates such a mirror route with its \texttt{setMirrorRoute} step, in a route that it manages next to the weighted one~\cite{ArgoRolloutsTraffic}.
 
-The mirror phase consists of five steps. Because the traffic weight of the canary is still 0 during mirroring, and Argo Rollouts sizes the canary from its weight, the canary would have no pod to receive the copies; a \texttt{setCanaryScale} step therefore gives it one pod explicitly, and a second one hands its size back to the weight afterwards~\cite{ArgoRolloutsCanary}. Between them, the mirror route is created, the analysis step \texttt{mirror-health} runs, and the route is removed. Only \texttt{GET} requests to the application's work endpoint are mirrored, because a copied request is executed for real: a non-idempotent request, such as one that writes data, would be performed twice.
+The mirror phase consists of five steps. Because the traffic weight of the canary is still 0 during mirroring, and Argo Rollouts sizes the canary from its weight, the canary would have no pod to receive the copies; a \texttt{setCanaryScale} step therefore gives it one pod explicitly, and a second one hands its size back to the weight afterwards~\cite{ArgoRolloutsCanary}. Between them, the mirror route is created, the analysis step \texttt{mirror-health} runs, and the route is removed. Only \texttt{GET} requests to the application's work endpoint are mirrored, since a mirrored request is processed for real (\autoref{sec:DeploymentStrategies}).
 
 \texttt{mirror-health} checks the success rate and the latency of the copies, as recorded by the canary's own proxy (\autoref{sec:DesignChecks}). It takes three measurements 20\,s apart after an initial delay of 30\,s, so the mirror phase lasts about 70\,s. Being an analysis \emph{step} with a fixed number of measurements, it blocks the release until it has finished, and a failure aborts the release before the first user is routed to the new version. It has no memory check: 70\,s is too short for a leak to separate from the start-up jump of memory, and leaks are left to the later mechanisms.
 

@@ -21,7 +21,7 @@ The experiments answer five questions.
 	\item[RQ5] How does a blue-green release compare with the canary, and which faults are caught by the check before the switch and which by the check after it?
 \end{description}
 
-The scope is limited to faults \emph{in the release itself}: the new version is faulty, while the cluster, the network and the dependencies are healthy. Environment faults, such as a node under CPU pressure, are left for future work.
+As set in \autoref{sec:DesignTaskAnalysis}, only faults \emph{in the release itself} are tested.
 
 %----------------------------------------------------------------------------
 \section{Experimental setup}
@@ -39,9 +39,8 @@ The demo application is a small HTTP service with one replica per version. A loa
 %----------------------------------------------------------------------------
 \subsection{Fault injection}
 \label{sec:EvalFaults}
-\label{sec:EvalEnvFaults}
 %----------------------------------------------------------------------------
-Each fault is a setting of the demo application (\autoref{tab:EvalFaults}), read from environment variables at start-up. As described in \autoref{sec:DesignReleaseFlow}, the CI pipeline builds a single healthy image, and a fault is a set of these variables in the pod template, kept in a small Kustomize patch~\cite{KustomizePatches} that the trial runner rewrites to start a release; every fault also sets its own \texttt{APP\_VERSION}, so that even the healthy release F0 changes the pod template. This follows two established practices: building the binary only once and promoting the same artifact through every stage~\cite{Humble10}, and keeping the configuration that varies between deploys in environment variables~\cite{TwelveFactorConfig}.
+Each fault is a setting of the demo application (\autoref{tab:EvalFaults}), read from environment variables at start-up. As described in \autoref{sec:DesignReleaseFlow}, the CI pipeline builds a single healthy image, and the trial runner starts a release by rewriting the Kustomize patch~\cite{KustomizePatches} that holds these variables. This follows two established practices: building the binary only once and promoting the same artifact through every stage~\cite{Humble10}, and keeping the configuration that varies between deploys in environment variables~\cite{TwelveFactorConfig}.
 
 A fault is thus part of the version being released, and it is present from the first request on, exactly as a bug shipped in a release would be. The faults cover different kinds of failure: loud and fast (F1, F3), below a threshold (F2), noisy (F4), slow-burning (F5) and failing at start-up (F6). F2 is deliberately set below the thresholds: it shows that the platform catches only the faults that its configured thresholds can see, so the choice of the thresholds is a part of the configuration of a release, not a property of the platform. F0 is the healthy control, used to detect false alarms and to measure the cost of a release that should simply succeed.
 
@@ -111,7 +110,7 @@ The parameters of each mechanism (durations, weights, intervals and thresholds) 
 \section{Trial automation}
 \label{sec:EvalRunner}
 %----------------------------------------------------------------------------
-Running 63 releases by hand, with a clock and a dashboard, would be slow and, worse, inconsistent. The trial runner, a Python program using only the standard library, performs every run in the same way and records what happened in enough detail to recompute every measurement later.
+Running 63 releases by hand, with a clock and a dashboard, would be slow and, worse, inconsistent. The trial runner performs every run in the same way and records what happened in enough detail to recompute every measurement later.
 
 %----------------------------------------------------------------------------
 \subsection{A trial as a sequence of commits}
@@ -122,9 +121,9 @@ Because Argo CD reverts any change made to the cluster directly, the runner chan
 	\item \textbf{Preconditions:} The two demo applications, \texttt{demo} for the canary and \texttt{demo-bg} for blue-green, share one node, so the one not under test must not be releasing. The application under test must be Healthy on its reset version; otherwise the runner resets it first.
 	\item \textbf{Strategy:} If the strategy differs from the current one, the runner edits the Kustomize component line of the application's overlay, commits, pushes, asks Argo CD to refresh, and waits until Argo CD reports this commit as synced.
 	\item \textbf{Trigger:} Once the observer has recorded the initial state, the runner commits the environment variables of the fault under test. This commit starts the release.
-	\item \textbf{Observation:} The runner follows the release until it is promoted, or until it is aborted and no user traffic reaches the new version for 10\,s. If neither happens within 20 minutes, it records a timeout and aborts the release itself.
+	\item \textbf{Observation:} The runner follows the release until it is promoted, or until it is aborted and no user traffic reaches the new version for 10\,s. If neither happens within 20 minutes, or 4 minutes for F6, it records a timeout and aborts the release itself.
 	\item \textbf{Measurement:} The runner waits until Prometheus has scraped the last requests of the release, so that none of them is missing from the counts. It then computes the measurements of the trial from two sources: the state changes of the release that it recorded while observing it, and the request metrics in Prometheus. The measurements are added as one row to a CSV file, which holds one row per trial. The recorded state changes are saved next to it in a JSON file, which works as a log of the trial: it shows what happened during the release, step by step, and every measurement can be recomputed from it later.
-	\item \textbf{Reset:} The runner commits the healthy reset version. After an abort this is instant, since the stable version is already running. After a promotion the faulty version (like F2 - errors below tresholds) has become stable, so the reset is itself a release; it runs under the control strategy (S0 or B0) to take seconds instead of minutes. A 60\,s pause then separates the trial from the next one, so that the one-minute rate windows of the queries do not overlap.
+	\item \textbf{Reset:} The runner commits the healthy reset version. After an abort this is instant, since the stable version is already running. After a promotion, for example of F2, the faulty version has become stable, so the reset is itself a release; it runs under the control strategy (S0 or B0) to take seconds instead of minutes. A 60\,s pause then separates the trial from the next one, so that the one-minute rate windows of the queries do not overlap.
 \end{enumerate}
 Every trial is thus traceable to the commits that defined its strategy and triggered its release. The runner groups the trials by strategy to minimise switches, and skips trials that already have a result, so an interrupted run can be resumed. At the end it leaves each application on its default strategy.
 
@@ -229,7 +228,7 @@ Two further problems of the runner were fixed in these runs. One run under B0 wa
 %----------------------------------------------------------------------------
 Before the first run, I wrote down the expected result of every release from the configuration alone: mirroring and the pre-promotion analysis should catch the error and latency faults but not the leak, which only checks with a memory metric can see; the baseline comparison, the canary and the post-promotion analysis should catch F1 and F3--F5; F2 should pass every metric check; and F6 should be stopped by the progress deadline after about 120\,s.
 
-\autoref{tab:EvalDetection} shows the results, and \autoref{fig:EvalScatter} the share of users exposed by each check. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. For F2, \miss{} is the expected result: its errors are set below every threshold by design (\autoref{sec:EvalFaults}), so its promotion shows that the thresholds work as configured. \textbf{All 54 releases with the faults F0--F5 matched the expectations. F6 did not: the progress deadline fired in only three of the nine strategies}, and in one of them only after 225\,s; these releases are analysed later in this chapter.
+\autoref{tab:EvalDetection} shows the results, and \autoref{fig:EvalScatter} the share of users exposed by each check. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. \textbf{All 54 releases with the faults F0--F5 matched the expectations}, F2 included, which is below every threshold by design (\autoref{sec:EvalFaults}). \textbf{F6 did not: the progress deadline fired in only three of the nine strategies} (\autoref{sec:EvalDeadline}).
 
 \begin{table}[ht]
 	\footnotesize
@@ -257,7 +256,7 @@ The results show the following:
 \begin{itemize}
 	\item No false alarms. All nine healthy releases (F0) were promoted.
 	\item The load Job matches the goal of mirroring. B2 and B3 caught exactly the faults that S2 and S4 caught on mirrored traffic.
-	\item F2 passes in each test. In every strategy 2\,\% of errors is below the threshold. Every release of F2 was promoted, with 1--18 failed user requests in the measured window.
+	\item F2 was promoted by every strategy, with 1--18 failed user requests in the measured window.
 	\item F5 (memory leak) is passed on to the second check in the combined strategies: mirroring let it through to the canary in S4, which caught it at 50\,\%, and the pre-promotion analysis let it through to the post-promotion analysis in B3, which caught it with all users switched.
 \end{itemize}
 
@@ -265,7 +264,7 @@ The results show the following:
 \subsection{Time to detect and to recover}
 \label{sec:EvalTTD}
 %----------------------------------------------------------------------------
-\autoref{tab:EvalTTD} lists the time to detect. F6 never receives a request, so its column, in parentheses, is measured from the start of the release. S0 and B0 have no metric check and are left out; their progress deadline stopped F6 after 120 and 225\,s. Each mechanism has a characteristic detection time, set by its initial delay, interval and failure limit rather than by the fault. Mirroring caught F1 in 27--30\,s and latency in 47--48\,s, and the pre-promotion analysis on the load Job, with the same timing, caught the same faults in the same time. The canary caught errors and latency in 56--59\,s and the leak in 87\,s, the post-promotion analysis errors and latency in 47--49\,s and the leak in 88\,s. The baseline comparison caught latency in 47--48\,s and the leak in 57\,s, but F1 only after 71\,s, one interval later: at 10\,\% its canary pod had received only a few requests in the first one-minute window, the first measurement of \texttt{error-delta} passed, and with one failure allowed, two more had to fail.
+\autoref{tab:EvalTTD} lists the time to detect. F6 never receives a request, so its column, in parentheses, is measured from the start of the release. S0 and B0 have no metric check and are left out. Each mechanism has a characteristic detection time, set by its initial delay, interval and failure limit rather than by the fault. Mirroring caught F1 in 27--30\,s and latency in 47--48\,s, and the pre-promotion analysis on the load Job, with the same timing, caught the same faults in the same time. The canary caught errors and latency in 56--59\,s and the leak in 87\,s, the post-promotion analysis errors and latency in 47--49\,s and the leak in 88\,s. The baseline comparison caught latency in 47--48\,s and the leak in 57\,s, but F1 only after 71\,s, one interval later: at 10\,\% its canary pod had received only a few requests in the first one-minute window, the first measurement of \texttt{error-delta} passed, and with one failure allowed, two more had to fail.
 
 \begin{table}[ht]
 	\footnotesize
@@ -290,7 +289,7 @@ The results show the following:
 
 In the combined strategies, the leak was caught late: after 167\,s in S4 and 162\,s in B3. The time counts from the first mirrored or Job request, so it includes the 70--75\,s of mirroring or pre-promotion, which have no memory check and let the leak through. After that, the canary and the post-promotion analysis needed as long as they do on their own, in S1 and B1. The memory check of the post-promotion analysis waits 90\,s before its first measurement, so that the normal memory growth of a freshly started pod is not mistaken for a leak.
 
-\autoref{fig:EvalScatter} plots the detected runs by time to detect and exposure. They fall into one group per mechanism: mirroring and the pre-promotion analysis at 0\,\%, the baseline comparison and the canary at 10\,\% (the canary at 50\,\% for the leak), and the post-promotion analysis at 100\,\%. Only the checks before the users see the new version detect a fault without exposing anyone, and neither of them caught the leak. The positions of the points follow from the configured timings and steps of the strategies, so with other values they would move; the pattern, however, does not depend on them. Each mechanism has a fixed exposure, and the checks that expose no user cover only the loud faults, while the leak is caught only under real traffic.
+\autoref{fig:EvalScatter} plots the detected runs by time to detect and exposure. They fall into one group per mechanism: mirroring and the pre-promotion analysis at 0\,\%, the baseline comparison and the canary at 10\,\% (the canary at 50\,\% for the leak), and the post-promotion analysis at 100\,\%. The positions of the points follow from the configured timings and steps of the strategies, so with other values they would move; the pattern, however, does not depend on them. Each mechanism has a fixed exposure, and the checks that expose no user cover only the loud faults, while the leak is caught only under real traffic.
 
 \begin{figure}[ht]
 	\centering
@@ -320,7 +319,7 @@ In the combined strategies, the leak was caught late: after 167\,s in S4 and 162
 	\label{fig:EvalScatter}
 \end{figure}
 
-Recovery was fast in every case: once a metric check failed, all traffic was back on the stable version within 0.8--7.9\,s (median 2.3\,s, over the 26 runs caught by a metric). Most of this time is the 2\,s polling interval of the runner, so the true recovery time is likely shorter. In a canary release the stable version keeps running throughout, and in a blue-green release the old version keeps running for 300\,s after the switch, so a rollback only changes routes or selectors; what decides, the damage is how long detection takes and how many users are exposed until then.
+Recovery was fast in every case: once a metric check failed, all traffic was back on the stable version within 0.8--7.9\,s (median 2.3\,s, over the 26 runs caught by a metric). Most of this time is the 2\,s polling interval of the runner, so the true recovery time is likely shorter. In a canary release the stable version keeps running throughout, and in a blue-green release the old version keeps running for 300\,s after the switch, so a rollback only changes routes or selectors; what decides the damage is how long detection takes and how many users are exposed until then.
 
 %----------------------------------------------------------------------------
 \subsection{User impact}
@@ -358,7 +357,7 @@ A check after the switch costs a full exposure. The post-promotion analysis caug
 
 The relative check exposes the fewest users to the leak. The baseline comparison caught F5 after 28 user requests, against 67 for the canary, because its relative memory check needs no long initial delay: the baseline makes the same start-up allocation as the canary, and the difference cancels it out. For the latency faults, it also exposed fewer users than the canary (14 and 16 against 19 and 18), and for F1 about as many (29 against 34) despite its slower detection.
 
-As intended, a fault below the thresholds reaches everyone, and the strategies with the most checks expose it the longest. F2 was promoted by every strategy. The strategies with more checks merely took longer to promote it, so their windows hold more user requests: 752 under B3 against 113 under S0. Catching it would need a lower error threshold, and a lower threshold needs more requests to tell a 2\,\% fault from chance, for example, a statistical comparison with the baseline over a longer window.
+A fault below the thresholds reaches everyone, and the strategies with the most checks expose it the longest. They merely took longer to promote F2, so their windows hold more user requests: 752 under B3 against 113 under S0. Catching it would need a lower error threshold, and a lower threshold needs more requests to tell a 2\,\% fault from chance, for example, a statistical comparison with the baseline over a longer window.
 
 %----------------------------------------------------------------------------
 \subsection{Time and resource cost of a healthy release}
@@ -422,7 +421,7 @@ The progress deadline is the platform's safety net for a version that never star
 \subsection{Cause and consequences}
 \label{sec:EvalDeadlineCause}
 %----------------------------------------------------------------------------
-The hangs occurred in the first step, before the strategies differ, so the cause had to lie in the state of the cluster before the release. After the trials, both applications had old, empty ReplicaSets with a \texttt{scale-down-deadline} annotation whose time had long passed. The controller adds this annotation when it aborts a release, to keep the aborted version running for a short delay before scaling it down, and it skips the progress-deadline check while any old ReplicaSet carries the annotation, even an expired one. The problem is known: issue \#4971 of Argo Rollouts~\cite{ArgoRolloutsIssue4971} describes the same check switched off by a stale annotation, and a proposed fix~\cite{ArgoRolloutsPR4972}, not yet merged at the time of writing, makes the controller ignore deadlines that have already passed.
+The hangs occurred in the first step, before the strategies differ, so the cause had to lie in the state of the cluster before the release. After the trials, both applications had old, empty ReplicaSets with a \texttt{scale-down-deadline} annotation whose time had long passed. The controller adds this annotation when it aborts a release, to keep the aborted version running for a short delay before scaling it down, and it skips the progress-deadline check while any old ReplicaSet carries the annotation, even an expired one. The problem is known: issue \#4971 of Argo Rollouts~\cite{ArgoRolloutsIssue4971} describes the same check switched off by a stale annotation, and a proposed fix~\cite{ArgoRolloutsPR4972}, not yet merged at the time of writing, makes the controller ignore deadlines that have already passed. The same check also explains the late deadline under B0: the old ReplicaSet of the previous trial still carried a valid annotation, from the 300\,s scale-down delay of blue-green, and the deadline fired 225\,s into the release, right after that ReplicaSet had been scaled down.
 
 The issue reaches the stale state by leaving an aborted release alone until its delay expires. The experiments of this work show that an ordinary GitOps rollback after an abort leads to the same state: the aborted ReplicaSet becomes an old one with zero replicas, and the controller removes the annotation only while scaling a ReplicaSet down, which it skips for one that is already empty. The stale ReplicaSet disappears only when it falls out of the revision history (three old ReplicaSets here, ten by default); until then, every release of the Rollout runs without a working deadline, so the problem is likely to occur in practice.
 
@@ -450,7 +449,7 @@ This section first checks the results against the requirements of \autoref{sec:D
 		R1 & \raggedright every release is a Git commit & \raggedright all 63 releases, the strategy changes and the resets were commits & yes \\
 		R2 & \raggedright a new version first serves only a share of the users & \raggedright every canary started at 0\,\% (mirroring) or 10\,\%; loud faults: 0\,\% with a check before the users; leak: 10--50\,\% & yes \\
 		R3 & \raggedright the simulated degradations are detected from metrics & \raggedright F1 and F3--F5 caught by every metric check that covers them, 27--88\,s from the start of the check; F2 below the thresholds by design & yes \\
-		R4 & \raggedright faulty versions rolled back, healthy ones not & \raggedright 9 of 9 healthy releases promoted; every fault above the thresholds rolled back & yes \\
+		R4 & \raggedright faulty versions rolled back, healthy ones not & \raggedright 9 of 9 healthy releases promoted; every fault above the thresholds rolled back by each check that covers it & yes \\
 		R5 & \raggedright last stable version restored without a manual step & \raggedright 0.8--7.9\,s after the failed check (median 2.3\,s), no manual step & yes \\
 		R6 & \raggedright a code change built and released by CI/CD & \raggedright one Ansible command builds the cluster from a fresh VM; CI releases a code change by a commit & yes \\
 		R7 & \raggedright every fault set by configuration & \raggedright six faults, each set by environment variables in the release & yes \\
@@ -467,31 +466,31 @@ F6 is not a metric fault, so it falls under none of the requirements; that the p
 \subsection{RQ1: Fault coverage and detection time of the mechanisms}
 \label{sec:EvalRQ1}
 %----------------------------------------------------------------------------
-Each mechanism has a clear profile. The checks before the users see the new version, mirroring in a canary and the pre-promotion analysis on a load Job in blue-green, catch errors and latency fastest (in 27--49\,s) and without exposing any user, but they are blind to slow faults such as the leak, because their window is short and they measure no memory. The baseline comparison catches every metric fault, the leak included, in 47--71\,s, at the share of users given to its templates. The canary also catches every metric fault, but the leak only late and at 50\,\%. The post-promotion analysis catches the same faults as the canary in about the same time, with every user exposed. None of the metric checks caught F2, which is below every threshold by design.
+Each mechanism has a clear profile. The checks before the users see the new version, mirroring in a canary and the pre-promotion analysis on a load Job in blue-green, catch errors and latency fastest (in 27--49\,s) and without exposing any user, but they are blind to slow faults such as the leak, because their window is short and they measure no memory. The baseline comparison catches every metric fault, the leak included, in 47--71\,s, at the share of users given to its templates. The canary also catches every metric fault, but the leak only late and at 50\,\%. The post-promotion analysis catches the same faults as the canary, but with every user exposed.
 
 %----------------------------------------------------------------------------
 \subsection{RQ2: User exposure and the time and resource needs of a healthy release}
 \label{sec:EvalRQ2}
 %----------------------------------------------------------------------------
-Protection is paid for in time and resources on every release, and the healthy release shows the price. A check before users' exposure costs about 95\,s, the canary steps 137\,s and the post-promotion analysis 168\,s; the combinations cost about the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, 215\,s and more than three times the pod-seconds of the canary.
+Protection is paid for in time and resources on every release, faulty or not (\autoref{sec:EvalCost}). A check before the users costs about 95\,s, the canary steps 137\,s and the post-promotion analysis 168\,s, and the combinations about the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
 
 %----------------------------------------------------------------------------
 \subsection{RQ3: Absolute versus relative checks}
 \label{sec:EvalRQ3}
 %----------------------------------------------------------------------------
-In these experiments, neither approach produced a false alarm, and both caught the same faults: the relative check was not better at avoiding misses. The difference was in timing and exposure. Because a fresh baseline makes the same start-up allocation as the canary, the relative memory check can start without the long delay of the absolute one, and caught the leak after 28 user requests at 10\,\%, against 67 at up to 50\,\% for the canary. Its weakness is the number of samples: at 10\,\%, a single measurement sees only a few requests, and its error check needed one interval more than its latency check. A relative check also has a blind spot of its own: if both versions are bad, for example because of a broken dependency, their difference is small. The absolute checks should therefore remain as a floor.
+In these experiments, neither approach produced a false alarm, and both caught the same faults: the relative check was not better at avoiding misses. The difference was in timing and exposure. Because a fresh baseline makes the same start-up allocation as the canary, the relative memory check needs no long initial delay, and it caught the leak after 28 user requests, against 67 for the canary (\autoref{sec:EvalImpact}). Its weakness is the number of samples: at 10\,\%, a single measurement sees only a few requests, and its error check needed one interval more than its latency check. A relative check also has a blind spot of its own: if both versions are bad, for example because of a broken dependency, their difference is small. The absolute checks should therefore remain as a floor.
 
 %----------------------------------------------------------------------------
 \subsection{RQ4: Benefit and cost of combined mechanisms}
 \label{sec:EvalRQ4}
 %----------------------------------------------------------------------------
-Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check: the leak, which the second check of S4 and B3 catches, was caught about 70\,s later -- counted from the start of the release -- than by the same check on its own. Mechanisms that catch the same faults, such as the baseline comparison and the canary, would only add time to each other, which is why they were not combined.
+Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check, and with it the detection of the leak, by about 75--80\,s, the length of the first one (\autoref{sec:EvalTTD}). Mechanisms that catch the same faults, such as the baseline comparison and the canary, would only add time to each other, which is why they were not combined.
 
 %----------------------------------------------------------------------------
 \subsection{RQ5: Blue-green compared with the canary}
 \label{sec:EvalRQ5}
 %----------------------------------------------------------------------------
-Blue-green inverts the risk profile of the canary. Before the switch, it exposes nobody, and the load Job caught the same faults in the same time as mirroring (B2 against S2). After the switch, every user is exposed, so whatever the check before the switch misses reaches all users at once: the leak after 371 user requests, against 119 in the canary of S4, and without a check before the switch (B1) even the loud faults. Blue-green is therefore attractive where a meaningful check before the switch exists, and weak against faults that appear only after some time under real load.
+Blue-green inverts the risk profile of the canary. Before the switch, it exposes nobody, and the load Job caught the same faults in the same time as mirroring (B2 against S2). After the switch, every user is exposed, so whatever the check before the switch misses reaches all users at once: the leak after 374 user requests in B3, against 119 in the canary of S4, and without a check before the switch (B1) even the loud faults. Blue-green is therefore attractive where a meaningful check before the switch exists, and weak against faults that appear only after some time under real load.
 
 %----------------------------------------------------------------------------
 \subsection{Comparison with related work}

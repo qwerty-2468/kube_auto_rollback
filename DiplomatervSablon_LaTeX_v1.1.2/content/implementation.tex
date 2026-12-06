@@ -2,17 +2,15 @@
 \chapter{Implementation}
 \label{sec:Implementation}
 %----------------------------------------------------------------------------
-\providecommand{\reasontodo}[1]{\textcolor{red}{\textbf{[TODO: #1]}}}
-
 This chapter describes how the design of \autoref{sec:Design} became a working system. It covers the environment and tools, how the two layers of the platform are set up and connected, and how the application is built, released and monitored. Where the design could not be implemented directly, I explain the problem and the workaround I chose.
 
 %----------------------------------------------------------------------------
 \section{Environment and tools}
 \label{sec:ImplEnvironment}
 %----------------------------------------------------------------------------
-The cluster runs on \texttt{prgdlv-test}, and Gitea with its container registry and CI runner on \texttt{prgdlv-auto} (\autoref{sec:DesignOverview}). Only SSH access and the VPN client are prepared on the VMs by hand; everything else is installed by the bootstrap from the control machine.
+Only SSH access and the VPN client are prepared on the VMs by hand; everything else is installed by the bootstrap from the control machine.
 
-Every component is pinned to an exact version (\autoref{tab:ImplVersions}), in the Ansible requirements and in the Argo CD Applications. An environment rebuilt months later therefore gets the same software as the one it replaces (R6), and the results of the experiments refer to known versions, which turned out to matter.
+Every component is pinned to an exact version (\autoref{tab:ImplVersions}), in the Ansible requirements and in the Argo CD Applications. An environment rebuilt months later therefore gets the same software as the one it replaces, and the results of the experiments refer to known versions, which turned out to matter.
 
 \begin{table}[ht]
 	\footnotesize
@@ -65,7 +63,7 @@ tools/trial-runner/             # the experiment runner (Evaluation)
 
 The first playbook runs the official k3s Ansible collection with a single host in the server group and no agents, which creates a single-node cluster. Traefik is disabled with \texttt{--disable traefik}, ServiceLB stays enabled. The cluster token is read from the encrypted secrets, and the cluster's kubeconfig is merged into the control machine's under the context \texttt{k3s-dev}. Gitea's registry serves only plain HTTP, so a \texttt{registries.yaml} in the inventory declares it as an HTTP mirror. The images are public in the registry, so no pull secret is needed.
 
-The second playbook runs the role \texttt{argocd\_bootstrap} on the control machine. The encrypted inventory files are decrypted in memory by the SOPS variables plugin of Ansible, so no plaintext secret is ever written to disk. The role creates the namespaces and the three Secrets of \autoref{sec:DesignLayers}, with \texttt{no\_log} so that their values do not appear in Ansible's output, and installs Argo CD with Helm. Argo CD runs with single replicas, in insecure mode, because TLS is terminated at the Istio gateway in front of it. Finally, the role applies the root Application, which points at \texttt{gitops/clusters/dev/}.
+The second playbook runs the role \texttt{argocd\_bootstrap} on the control machine. The encrypted inventory files are decrypted in memory by the SOPS variables plugin of Ansible, so no plaintext secret is ever written to disk. The role creates the namespaces and the Secrets of \autoref{sec:DesignLayers}, with \texttt{no\_log} so that their values do not appear in Ansible's output, and installs Argo CD with Helm. Argo CD runs with single replicas, in insecure mode, because TLS is terminated at the Istio gateway in front of it. Finally, the role applies the root Application, which points at \texttt{gitops/clusters/dev/}.
 
 %----------------------------------------------------------------------------
 \section{GitOps layer}
@@ -85,7 +83,7 @@ Two kinds of objects are changed in the cluster by someone other than Argo CD, a
 %----------------------------------------------------------------------------
 Prometheus discovers its targets through the Kubernetes API and selects them with relabelling rules~\cite{PromConfig}. Most scrape jobs are the defaults of the Prometheus chart. I added one job, \texttt{envoy-stats}: it scrapes every Istio proxy on its metrics port 15090, recognised by the name of the container port, and copies all labels of the pod onto the scraped series. This copy is what lets the checks select the new version by the label \texttt{rollouts\_pod\_template\_hash} (\autoref{sec:DesignChecks}). Istio offers two ways to collect these metrics~\cite{IstioPrometheus}. By default, it merges them: it annotates every pod with a sidecar for scraping, and the Istio agent in the sidecar serves the metrics of Envoy, of itself and of the application on one port, which the generic pod job of Prometheus then scrapes. The alternative is a dedicated job that reads Envoy's own metrics port directly. It does not depend on pod annotations, so it finds the gateway and every sidecar in the same way, and an application with scrape annotations of its own does not interfere with it. Memory is read from the kubelet's built-in cAdvisor, which measures every container from its cgroup, so the application exposes no memory metric of its own. The metrics of the Argo Rollouts controller are scraped through an annotation on its metrics Service, so that the phases of the releases can be shown in Grafana.
 
-Two settings keep the proxies from being scraped twice. By default, Istio adds scrape annotations to every pod with a sidecar, so that the generic pod job would scrape it a second time; this merging is switched off in the mesh configuration (\texttt{enablePrometheusMerge: false}), since the \texttt{envoy-stats} job already covers every proxy. The gateway's Helm chart also annotates its pods for scraping, which, before it was disabled by an annotation in the gateway's values, doubled every plain sum of gateway traffic. Ratios such as the error share were not affected, but the request counts of the experiments would have been.
+Two settings keep the proxies from being scraped twice. Istio's merging is switched off in the mesh configuration (\texttt{enablePrometheusMerge: false}), since otherwise the generic pod job would scrape every sidecar a second time. The gateway's Helm chart also annotates its pods for scraping, which, before it was disabled by an annotation in the gateway's values, doubled every plain sum of gateway traffic. Ratios such as the error share were not affected, but the request counts of the experiments would have been.
 
 The Grafana dashboard of the platform puts the signals of a release side by side: the phase of the Rollout, taken from the metrics of the controller, and the success rate, the 5xx errors and the request rate of the stable and the canary Service. \autoref{fig:ImplGrafana} shows the upper half of it during a release of a version in which 30\,\% of the requests fail, with the canary steps only. The success rate of the canary falls well below the threshold of 95\,\%, drawn as a red line, the background analysis aborts the release about a minute after the canary has received its first requests, and its traffic returns to the stable version.
 
@@ -158,11 +156,11 @@ After the memory check had aborted a healthy release (\autoref{sec:DesignCanary}
 \subsection{Mirroring}
 \label{sec:ImplMirror}
 %----------------------------------------------------------------------------
-I built mirroring in stages and checked each stage on a healthy release before a faulty one. Three problems appeared that the design had not anticipated.
+I built mirroring in stages and checked each stage on a healthy release before a faulty one. Two problems appeared that the design had not anticipated.
 
-In the first attempt the mirror route kept disappearing. The canary's ReplicaSet had zero pods: with traffic routing, Argo Rollouts sizes the canary by its weight, which is 0 during mirroring, and it removes a mirror route that has no destination. The explicit \texttt{setCanaryScale} steps of the design were added for this reason~\cite{ArgoRolloutsCanary}.
+In the first attempt the mirror route kept disappearing, because the canary had no pod and Argo Rollouts removes a mirror route without a destination. The explicit \texttt{setCanaryScale} steps of the design were added for this reason~\cite{ArgoRolloutsCanary}.
 
-The canary analysis selects the canary by the Service that the gateway routed to. During mirroring, however, the gateway reported no requests to \texttt{demo-canary} at all, although the canary was serving copies: Envoy sends the copies without recording them as requests of the caller. I therefore wrote the mirror analysis against the canary pod's own proxy, selected by its pod-template hash. The first faulty release confirmed the design.
+The first mirror analysis selected the canary by the Service that the gateway routed to, like the canary analysis, and saw no requests at all: Envoy sends the copies without recording them as requests of the caller. The mirror analysis therefore reads the canary pod's own proxy (\autoref{sec:DesignChecks}).
 
 %----------------------------------------------------------------------------
 \subsection{Baseline comparison}
