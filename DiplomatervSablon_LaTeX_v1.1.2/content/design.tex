@@ -214,7 +214,7 @@ After an abort, Git still describes the faulty version, so the Rollout stays \em
 \section{Detection mechanisms}
 \label{sec:DesignMechanisms}
 %----------------------------------------------------------------------------
-The platform has three mechanisms for its canary release, traffic mirroring, canary steps and a relative baseline comparison, and offers blue-green as a separate strategy. All mechanisms can be switched on and off independently, which the experiments use to measure each of them alone and in combination. \autoref{tab:DesignMechanisms} summarises the mechanisms; the subsections below describe each of them. The complete Rollout of the default canary release and its AnalysisTemplate are listed in \autoref{sec:AppRollout} and \autoref{sec:AppAnalysisTemplate}.
+The platform has three mechanisms for its canary release: traffic mirroring, canary steps and a relative baseline comparison; and offers blue-green as a separate strategy. All mechanisms can be switched on and off independently, which the experiments use to measure each of them alone and in combination. \autoref{tab:DesignMechanisms} summarises the mechanisms; the subsections below describe each of them. The complete Rollout of the default canary release and its AnalysisTemplate are listed in appendices \autoref{sec:AppRollout} and \autoref{sec:AppAnalysisTemplate}.
 
 \begin{table}[ht]
 	\footnotesize
@@ -237,6 +237,8 @@ The platform has three mechanisms for its canary release, traffic mirroring, can
 
 The default canary release combines two of the mechanisms, mirroring and the canary steps. Mirroring goes first, because it exposes no user at all: a release that fails on copied traffic is stopped before anyone is served by it. It cannot see slow faults, which the canary steps after it catch. The default blue-green release likewise has a check before the switch, on generated load, and one after it. \autoref{fig:DesignTimeline} shows how the phases of both default releases follow each other and how many users each exposes to the new version; the lengths of the phases in the figure are approximate.
 
+Besides these mechanisms, every Rollout has a progress deadline of 120\,s with \texttt{progressDeadlineAbort} enabled~\cite{ArgoRolloutsSpec}. A version whose pods never become ready receives no traffic and therefore produces no metrics; without the deadline the release would stay in the \emph{Progressing} state forever, and with it the release is aborted after two minutes. The deadline is a property of the Rollout, not a step, so it protects every strategy.
+
 \begin{figure}[ht]
 	\centering
 	\resizebox{\textwidth}{!}{%
@@ -255,7 +257,7 @@ The default canary release combines two of the mechanisms, mirroring and the can
 		% blue-green row
 		\node[font=\small\bfseries, anchor=east] at (-0.2,-2.4) {Blue-green};
 		\node[seg, fill=black!5, minimum width=2.95cm, anchor=west] at (0,-2.4) {preview\\0\,\%};
-		\node[seg, fill=black!50, text=white, minimum width=6.0cm, anchor=west] at (1.23,-2.4) {100\,\%, old version kept running};
+		\node[seg, fill=black!50, text=white, minimum width=6.0cm, anchor=west] at (1.23,-2.4) {100\,\% (old version kept running)};
 		\draw[thick] (0,-3.15) -- (1.23,-3.15) node[chk, midway, below]{load Job, \texttt{preview-load}};
 		\draw[thick] (1.23,-3.15) -- (3.73,-3.15) node[chk, midway, below]{\texttt{bg-post-promotion}};
 		% time axis
@@ -290,27 +292,25 @@ The canary steps send 10\,\% of the users to the new version, then 50\,\%, and t
 
 The memory check needed its own timing. A new pod's memory jumps by about 8\,MiB in its first seconds and then stays flat. A least-squares slope over a window that still contains this jump reads as growth, which aborted a healthy release in a pilot run. The check therefore uses a one-minute window and starts only after 90\,s, when the start-up jump has left the window.
 
-Independently of the steps, every Rollout has a progress deadline of 120\,s with \texttt{progressDeadlineAbort} enabled~\cite{ArgoRolloutsSpec}. A version whose pods never become ready receives no traffic and therefore produces no metrics; without the deadline the release would stay in the \emph{Progressing} state forever, and with it the release is aborted after two minutes. The deadline is a property of the Rollout, not a step, so it protects every strategy.
-
 %----------------------------------------------------------------------------
 \subsection{Traffic mirroring}
 \label{sec:DesignMirror}
 %----------------------------------------------------------------------------
-I added mirroring in front of the canary steps and kept those unchanged, so that a fault can be caught on copied traffic before any user is routed to the new version. Istio copies requests to a second destination and discards the responses of the copy, which never reach the client~\cite{IstioMirroring}; Argo Rollouts creates such a mirror route with its \texttt{setMirrorRoute} step, in a route that it manages next to the weighted one~\cite{ArgoRolloutsTraffic}.
+I added mirroring in front of the canary steps and kept those unchanged, so that a fault can be caught on copied traffic before any user is routed to the new version. Argo Rollouts creates the mirror route with its \texttt{setMirrorRoute} step, next to the weighted route that it manages~\cite{ArgoRolloutsTraffic}.
 
-The mirror phase consists of five steps. Because the traffic weight of the canary is still 0 during mirroring, and Argo Rollouts sizes the canary from its weight, the canary would have no pod to receive the copies; a \texttt{setCanaryScale} step therefore gives it one pod explicitly, and a second one hands its size back to the weight afterwards~\cite{ArgoRolloutsCanary}. Between them, the mirror route is created, the analysis step \texttt{mirror-health} runs, and the route is removed. Only \texttt{GET} requests to the application's work endpoint are mirrored, since a mirrored request is processed for real (\autoref{sec:DeploymentStrategies}).
+The mirror phase consists of five steps. Argo Rollouts sizes the canary from its weight, which is 0 during mirroring, so a \texttt{setCanaryScale} step gives it one pod to receive the copies, and a second one hands its size back to the weight afterwards~\cite{ArgoRolloutsCanary}. Between them, the mirror route is created, the analysis step \texttt{mirror-health} runs, and the route is removed. Only \texttt{GET} requests to the application's work endpoint are mirrored, since a mirrored request is processed for real (\autoref{sec:DeploymentStrategies}).
 
-\texttt{mirror-health} checks the success rate and the latency of the copies, as recorded by the canary's own proxy (\autoref{sec:DesignChecks}). It takes three measurements 20\,s apart after an initial delay of 30\,s, so the mirror phase lasts about 70\,s. Being an analysis \emph{step} with a fixed number of measurements, it blocks the release until it has finished, and a failure aborts the release before the first user is routed to the new version. It has no memory check: 70\,s is too short for a leak to separate from the start-up jump of memory, and leaks are left to the later mechanisms.
+\texttt{mirror-health} checks the success rate and the latency of the copies, as recorded by the canary's own proxy (\autoref{sec:DesignChecks}). It takes three measurements 20\,s apart after an initial delay of 30\,s, so the mirror phase lasts about 70\,s. Being an analysis \emph{step} with a fixed number of measurements, it blocks the release until it has finished. It has no memory check: 70\,s is too short for a leak to separate from the start-up jump of memory, and leaks are left to the later mechanisms.
 
 %----------------------------------------------------------------------------
 \subsection{Relative baseline comparison}
 \label{sec:DesignExperiment}
 %----------------------------------------------------------------------------
-The checks above are \emph{absolute}: they compare the new version with fixed thresholds. The baseline comparison adds a \emph{relative} check, which compares the new version with the old one under the same conditions. It is built on the experiment step of Argo Rollouts, which starts two fresh pods side by side for three minutes, a baseline running the stable pod template and a canary running the new one, each behind its own Service and each receiving the same share of the users~\cite{ArgoRolloutsExperiment}. The baseline is started fresh, rather than compared with the long-running stable pods, so that effects of starting up, such as the initial memory allocation and cold caches, and effects of the node, such as CPU pressure, affect both pods equally and cancel out in the difference.
+The checks above are absolute; the baseline comparison is the platform's only relative check (\autoref{sec:BgAnalysis}). It is built on the experiment step of Argo Rollouts, which starts two fresh pods side by side for three minutes, a baseline running the stable pod template and a canary running the new one, each behind its own Service and each receiving 10\,\% of the users, the same share as the first canary step~\cite{ArgoRolloutsExperiment}. Because both pods start at the same time, effects of starting up, such as the initial memory allocation, and of the node affect both equally and cancel out in the difference.
 
 The AnalysisTemplate \texttt{canary-vs-baseline} checks three differences every 20\,s: of the 5xx share (at most 5 percentage points), of the 95th percentile latency (at most 100\,ms) and of the memory growth (at most 0.05\,MiB/s). Latency is compared as a difference, not as a ratio, because the application answers in a few milliseconds, and a ratio would report 7\,ms against 4\,ms as a 75\,\% regression. The memory series come from the kubelet's cAdvisor, which carries no pod labels, and without kube-state-metrics there is no way to join them with the pod-template hash; the memory check therefore selects the two pods by the names the experiment gives them.
 
-Each of the two pods receives 10\,\% of the users, the same share as the first canary step. The baseline comparison is not part of the default release. It catches the same faults as the canary steps, so the canary after it would only add time, and it is the most expensive mechanism, at about three minutes and two extra pods per release. It remains available as a strategy of its own, the relative alternative to the canary steps.
+The baseline comparison is not part of the default release. It catches the same faults as the canary steps, so the canary after it would only add time, and it is the most expensive mechanism, at about three minutes and two extra pods per release. It is therefore a strategy of its own, the relative alternative to the canary steps.
 
 %----------------------------------------------------------------------------
 \subsection{Blue-green release}
@@ -319,11 +319,3 @@ Each of the two pods receives 10\,\% of the users, the same share as the first c
 Blue-green serves as a comparison with the canary. A Rollout has exactly one strategy, so blue-green runs on a second copy of the demo application, \texttt{demo-bg}, with the same image and faults~\cite{ArgoRolloutsBlueGreen}. The new version starts behind a preview Service that no user reaches; once a pre-promotion analysis has passed, the active Service is switched to it and all users move at once, and a post-promotion analysis switches them back if it fails. The old ReplicaSet is kept for 300\,s after the switch, longer than the post-promotion analysis runs, so that a rollback is an instant switch of the selector rather than a cold start of the old version.
 
 The preview receives no user traffic, and the blue-green strategy has no traffic routing that could mirror it; a permanent mirror route written into Git would double the load between releases, when the preview selects the same pods as the active Service. The pre-promotion analysis \texttt{preview-load} therefore starts a Kubernetes Job~\cite{ArgoRolloutsJob} that sends the same request as the load generator, at the same pace, to the preview Service for 60\,s, and judges the preview pods with the queries, thresholds and timing of \texttt{mirror-health}, so that the check before the switch is the same in both release types. After the switch, the post-promotion analysis \texttt{bg-post-promotion} applies the checks of \texttt{canary-health} to the requests served by the new pods for about 2.5 minutes.
-
-%----------------------------------------------------------------------------
-\section{Designs considered but left for future work}
-\label{sec:DesignRejected}
-%----------------------------------------------------------------------------
-Two relative checks without user exposure were considered but not built: mirroring to both pods of the baseline comparison, as Diffy does~\cite{Diffy}, which the mirror step of Argo Rollouts cannot target, and comparing the mirrored canary's error share with that of the stable version. A statistical comparison, as done by Kayenta~\cite{Kayenta}, was not adopted either, since the baseline comparison already provides a relative check.
-
-For the experiments, I rejected Chaos Mesh, k6 and Argo Workflows in favour of the tools already in place: environment faults were outside the scope, the demo application's fault injection and a simple load generator were sufficient, and a workflow engine would have needed a new component and a Git token in the cluster. The trial runner is therefore a Python program using only the standard library.
