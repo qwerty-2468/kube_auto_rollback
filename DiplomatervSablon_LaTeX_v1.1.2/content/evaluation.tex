@@ -5,7 +5,7 @@
 \providecommand{\miss}{$\circ$}
 \providecommand{\caught}{$\bullet$}
 
-This chapter evaluates the automated rollback platform experimentally. Five canary and four blue-green strategies, each testing a detection mechanism on its own or one combination whose parts cover each other's gaps, were released with seven versions of the demo application, one healthy and six faulty: 63 releases, run, observed and measured by an automated trial runner without manual intervention. The chapter states the research questions, describes the setup and the trial runner, presents the results, analyses the one result that contradicted the expectations, a progress deadline that did not fire, and closes with the answers to the research questions and a guide for choosing a strategy.
+This chapter evaluates the automated rollback platform experimentally. Five canary and four blue-green strategies, each testing a detection mechanism on its own or one combination whose parts cover each other's gaps, were released with seven versions of the demo application, one healthy and six faulty: 63 releases, run, observed and measured by an automated trial runner. The chapter states the research questions, describes the setup and the trial runner, presents the results, analyses the one result that contradicted the expectations, a progress deadline that did not fire, and closes with the answers to the research questions and a guide for choosing a strategy.
 
 %----------------------------------------------------------------------------
 \section{Research questions}
@@ -18,7 +18,7 @@ The experiments answer five questions.
 	\item[RQ2] What does each strategy cost, in users exposed to a faulty version and in the time and resources of a healthy release?
 	\item[RQ3] How do absolute checks (fixed thresholds on the new version alone) compare with relative checks (the new version compared with a fresh copy of the old one)?
 	\item[RQ4] Do combined mechanisms protect better than single ones, and at what cost?
-	\item[RQ5] How does a blue-green release compare with the canary, and which faults are caught by the check before the switch and which by the check after it?
+	\item[RQ5] How does a blue-green release compare with the canary?
 \end{description}
 
 As set in \autoref{sec:DesignTaskAnalysis}, only faults \emph{in the release itself} are tested.
@@ -32,7 +32,7 @@ As set in \autoref{sec:DesignTaskAnalysis}, only faults \emph{in the release its
 \subsection{Environment and load}
 \label{sec:EvalEnvironment}
 %----------------------------------------------------------------------------
-All runs used the cluster of the platform: a single-node k3s cluster with Istio as the service mesh, Prometheus as the metric store, Argo Rollouts v1.10.1 as the release controller and Argo CD as the GitOps agent~\cite{ArgoCD}. Every change to an application, including the change that triggers a release, is a commit in the platform's Git repository, which Argo CD applies to the cluster.
+All runs used the cluster of the platform. Every change to an application, including the change that triggers a release, is a commit in the platform's Git repository, which Argo CD applies to the cluster.
 
 The demo application is a small HTTP service with one replica per version. A load generator inside the cluster sends a request to \texttt{GET /api/work} every 0.2\,s through the Istio ingress gateway, about 5 requests per second in total, at the same rate in every run. This single load level was enough to compare the mechanisms with each other; how they behave under a growing load was not measured. Prometheus scrapes the Envoy sidecars every 10\,s, and the checks evaluate the scraped data only every 20--30\,s. A fault therefore becomes visible to a check only at the next scrape and is acted on only at the next measurement, so every time reported below is accurate only to about 10--20\,s.
 
@@ -78,7 +78,7 @@ The strategies (\autoref{tab:EvalStrategies}) test every mechanism on its own, a
 \begin{itemize}
 	\item Mirroring catches loud faults without exposing a user but cannot see a slow leak, which the canary's memory check catches; the two cover each other. S4 is the platform's default configuration.
 	\item The baseline comparison and the canary both check errors, latency and memory under user traffic, so one after the other would only add time, and the baseline comparison is the most expensive mechanism, at about 215\,s and two extra pods per release. R, the only relative check, is therefore tested on its own. Each of its templates receives the 10\,\% of the canary's first step, so it exposes no more users than the canary would, and the weight does not distort the comparison between the two.
-	\item B0 is the blue-green control, protected only by the progress deadline. B1 has only the post-promotion analysis, which judges the new version on real users, like the canary. B2 has only the pre-promotion analysis, which judges it before any user is switched, like mirroring. B3 has both and corresponds to S4; it is the default configuration of the blue-green application.
+	\item The blue-green strategies follow the same pattern: B1 judges the new version on real users like the canary, B2 before any user is switched like mirroring, and B3 combines the two like S4.
 \end{itemize}
 
 \begin{table}[ht]
@@ -91,7 +91,7 @@ The strategies (\autoref{tab:EvalStrategies}) test every mechanism on its own, a
 		S0 & none & canary control: the new version gets all users at once \\
 		S1 & C & canary alone \\
 		S2 & M & mirroring alone, then all users \\
-		S3 & R at 10\,\% & baseline comparison alone, then all users \\
+		S3 & R & baseline comparison alone, then all users \\
 		S4 & M + C & mirroring, then canary (default) \\
 		\midrule
 		B0 & none & blue-green control: switch as soon as the new version is Ready \\
@@ -104,13 +104,13 @@ The strategies (\autoref{tab:EvalStrategies}) test every mechanism on its own, a
 	\label{tab:EvalStrategies}
 \end{table}
 
-The parameters of each mechanism (durations, weights, intervals and thresholds) are the same in every strategy, so any difference between two strategies comes only from the mechanisms that differ between them. The strategies are implemented as Kustomize components~\cite{KustomizeComponents}, one per strategy, each of which removes or replaces the parts of the default Rollout that the strategy does not use. The Kustomize component of the default strategy is empty, so the default configuration is tested exactly as it is deployed. Switching the strategy changes a single line of the overlay.
+The parameters of each mechanism (durations, weights, intervals and thresholds) are the same in every strategy, so any difference between two strategies comes only from the mechanisms that differ between them. The strategies are implemented as Kustomize components~\cite{KustomizeComponents}, one per strategy, each of which removes or replaces the parts of the default Rollout that the strategy does not use.
 
 %----------------------------------------------------------------------------
 \section{Trial automation}
 \label{sec:EvalRunner}
 %----------------------------------------------------------------------------
-Running 63 releases by hand, with a clock and a dashboard, would be slow and, worse, inconsistent. The trial runner, a Python program using only the standard library, performs every run in the same way and records what happened in enough detail to recompute every measurement later.
+Running 63 releases by hand, with a clock and a dashboard, would be inconsistent. The trial runner, a Python program using only the standard library, performs every run in the same way and records what happened in enough detail to recompute every measurement later.
 
 %----------------------------------------------------------------------------
 \subsection{A trial as a sequence of commits}
@@ -118,14 +118,14 @@ Running 63 releases by hand, with a clock and a dashboard, would be slow and, wo
 %----------------------------------------------------------------------------
 Because Argo CD reverts any change made to the cluster directly, the runner changes the platform the same way a developer would: through Git. A trial consists of the following steps.
 \begin{enumerate}
-	\item \textbf{Preconditions:} The two demo applications, \texttt{demo} for the canary and \texttt{demo-bg} for blue-green, share one node, so the one not under test must not be releasing. The application under test must be Healthy on its reset version; otherwise the runner resets it first.
+	\item \textbf{Preconditions:} The application under test must be Healthy on its reset version; otherwise the runner resets it first.
 	\item \textbf{Strategy:} If the strategy differs from the current one, the runner edits the Kustomize component line of the application's overlay, commits, pushes, asks Argo CD to refresh, and waits until Argo CD reports this commit as synced.
 	\item \textbf{Trigger:} Once the observer has recorded the initial state, the runner commits the environment variables of the fault under test. This commit starts the release.
 	\item \textbf{Observation:} The runner follows the release until it is promoted, or until it is aborted and no user traffic reaches the new version for 10\,s. If neither happens within 20 minutes, or 4 minutes for F6, it records a timeout and aborts the release itself.
-	\item \textbf{Measurement:} The runner waits until Prometheus has scraped the last requests of the release, so that none of them is missing from the counts. It then computes the measurements of the trial from two sources: the state changes of the release that it recorded while observing it, and the request metrics in Prometheus. The measurements are added as one row to a CSV file, which holds one row per trial. The recorded state changes are saved next to it in a JSON file, which works as a log of the trial: it shows what happened during the release, step by step, and every measurement can be recomputed from it later.
-	\item \textbf{Reset:} The runner commits the healthy reset version. After an abort this is instant, since the stable version is already running. After a promotion, for example of F2, the faulty version has become stable, so the reset is itself a release; it runs under the control strategy (S0 or B0) to take seconds instead of minutes. A 60\,s pause then separates the trial from the next one, so that the one-minute rate windows of the queries do not overlap.
+	\item \textbf{Measurement:} The runner waits until Prometheus has scraped the last requests of the release, so that none of them is missing from the counts. It then computes the measurements of the trial from two sources: the state changes of the release that it recorded while observing it, and the request metrics in Prometheus. The measurements are added as one row to a CSV file, which holds one row per trial. The recorded state changes are saved next to it in a JSON file, which works as a log of the trial: it shows what happened during the release, step by step.
+	\item \textbf{Reset:} The runner commits the healthy reset version. The reset is itself a release; it runs under the control strategy (S0 or B0) to take seconds instead of minutes. A 60\,s pause then separates the trial from the next one, so that the one-minute rate windows of the queries do not overlap.
 \end{enumerate}
-Every trial is thus traceable to the commits that defined its strategy and triggered its release. The runner groups the trials by strategy to minimise switches, and skips trials that already have a result, so an interrupted run can be resumed. At the end it leaves each application on its default strategy.
+Every trial is thus traceable to the commits that defined its strategy and triggered its release.
 
 %----------------------------------------------------------------------------
 \subsection{Observation}
@@ -148,10 +148,10 @@ Every two seconds, the runner reads the Rollout, its AnalysisRuns and Experiment
 		\midrule
 		outcome & \emph{promoted}, \emph{aborted}, or \emph{timeout} if the release did not end by itself \\ \addlinespace
 		caught by & the check whose failing measurement finished first, or the progress deadline \\ \addlinespace
-		TTD & time to detect: from the first request of any kind to the new version (a mirrored copy, a user request or a request of the load Job) until detection \\ \addlinespace
+		TTD & time to detect: from the first request of any kind to the new version until detection \\ \addlinespace
 		TTR & time to recover: from detection until no user and no mirrored request reaches the new version \\ \addlinespace
 		max.\ exposure & the highest share of users routed to the new version \\ \addlinespace
-		user requests & requests the ingress gateway sent to the new version, counted at the new pods' sidecars; of these, \emph{affected} are those answered with a 5xx code or slower than 500\,ms \\ \addlinespace
+		user requests & requests the ingress gateway sent to the new version; of these, \emph{affected} are those answered with a 5xx code or slower than 500\,ms \\ \addlinespace
 		duration & for a promoted release: from the start until the promotion \\ \addlinespace
 		pod-seconds & the summed lifetime of the pods created during the trial \\
 		\bottomrule
@@ -160,9 +160,9 @@ Every two seconds, the runner reads the Rollout, its AnalysisRuns and Experiment
 	\label{tab:EvalMeasurements}
 \end{table}
 
-Request counts come from the Istio standard metrics \texttt{istio\_requests\_total} and \texttt{istio\_request\_duration\_milliseconds}~\cite{IstioMetrics}, reported by the sidecars of the new version and selected by its pod-template hash, so that every route to it is counted, including the stable Service after a promotion. The canary pod of the baseline comparison has its own hash, so it is counted through its own Service. Mirrored copies also come from the gateway, so the user window starts only when mirroring has ended. Mirrored copies and the requests of the load Job, recognised by the name of the calling workload, are counted separately. The threshold for a slow request is 500\,ms rather than the 300\,ms of the latency checks, because Istio's histogram has no bucket between 250 and 500\,ms~\cite{PromHistograms}.
+Request counts come from Istio's request metrics~\cite{IstioMetrics}, reported by the sidecars of the new version and selected by its pod-template hash, so that every route to it is counted, including the stable Service after a promotion. The canary pod of the baseline comparison is counted through its own Service. Mirrored copies also come from the gateway, so the user window starts only when mirroring has ended; the copies and the requests of the load Job are counted separately. A slow request takes more than 500\,ms, the first bucket boundary above the 300\,ms of the latency checks (\autoref{sec:DesignChecks}).
 
-The usual way to count requests in a window, PromQL's \texttt{increase()}, extrapolates the counter to the edges of the window~\cite{PromQL}. For short bursts this overcounts considerably: in a validation run, it reported 63 requests of a Job whose log showed exactly 50. The runner therefore takes the last value of each counter series up to the end of the window and subtracts its last value before the start, treating a series that did not exist yet as zero. With this method the same run gives exactly 50. The windows end 30\,s after the event that closes them, to include the final scrape, and the runner waits until that time has passed before it measures.
+PromQL's \texttt{increase()} extrapolates a counter to the edges of the window~\cite{PromQL} and therefore overcounts short bursts: in a validation run, it reported 63 requests of a Job whose log showed exactly 50. The runner instead subtracts the last value of each counter series before the window from its last value within it, treating a missing series as zero, which gives exactly 50. The windows end 30\,s after the event that closes them, to include the final scrape.
 
 %----------------------------------------------------------------------------
 \subsection{Validation of the metrics}
@@ -175,7 +175,7 @@ Every check, and every measurement of this chapter, rests on the assumption that
 	\item \textbf{Prometheus checks:} the queries of the analysis templates, evaluated every 20\,s over the last minute, exactly as an AnalysisRun evaluates them.
 \end{itemize}
 
-\autoref{tab:EvalMetricValidation} shows the results. The Prometheus column gives the range of the values that the queries of the analysis templates returned, evaluated every 20\,s over the last minute (13 checks each). For F4, the configured value is the 95th percentile of the uniform jitter of 0--1500\,ms. The leak of the application was read only for F5.
+\autoref{tab:EvalMetricValidation} shows the results. The Prometheus column gives the range of the values that the queries returned (13 checks each). For F4, the configured value is the 95th percentile of the uniform jitter of 0--1500\,ms.
 
 \begin{table}[ht]
 	\footnotesize
@@ -201,11 +201,11 @@ Every check, and every measurement of this chapter, rests on the assumption that
     \label{tab:EvalMetricValidation}
 \end{table}
 
-Error shares are reported correctly, but noisily. The client saw 32.2\,\% failed requests for F1 and 1.3\,\% for F2. These are not exactly the configured 30 and 2\,\%, because the application decides for each request by chance whether it fails, but they are as close as chance allows for about 560 requests. A single check sees only the last minute, about 120 requests, and is therefore much noisier: for F1 it reported 21 to 41\,\%. For these faults the noise did not matter, since every F1 check was far above the 5-point limit of the baseline comparison and below the canary's 95\,\% success threshold, while no F2 check exceeded 2.1\,\%, which is consistent with F2 never being caught by a metric. For a fault near a threshold, however, one check could fall on either side.
+Error shares are reported correctly, but noisily. The shares that the client saw are not exactly the configured 30 and 2\,\%, because the application decides for each request by chance whether it fails, but they are as close as chance allows for about 560 requests. A single check sees only the last minute, about 120 requests, and is therefore much noisier. For these faults the noise did not matter, since every F1 check was far above the 5-point limit of the baseline comparison and below the canary's 95\,\% success threshold, while no F2 check exceeded 2.1\,\%, which is consistent with F2 never being caught by a metric. For a fault near a threshold, however, one check could fall on either side.
 
-Memory growth is reported correctly. The \texttt{deriv} query of the memory checks gave a median of 0.334\,MiB/s for the leak, against 0.333\,MiB/s configured and measured by the application, and 0.000 for the healthy pod. The spread of 0.29--0.36\,MiB/s comes from the leak itself, which allocates every 6\,s, so that a one-minute window holds nine or ten steps. The healthy value and the leak are separated by far more than the threshold of 0.05\,MiB/s.
+Memory growth is reported correctly. The spread of the checks comes from the leak itself, which allocates every 6\,s, so that a one-minute window holds nine or ten steps. The healthy value and the leak are separated by far more than the threshold of 0.05\,MiB/s.
 
-Latency is overestimated. Prometheus reported a p95 of 975\,ms for F3, which the client measured at 812\,ms, and 1975--2263\,ms for F4 instead of 1440\,ms. A histogram stores only the number of requests per bucket, and \texttt{histogram\_quantile} interpolates linearly within a bucket~\cite{PromHistograms}: all F3 requests fall into Istio's bucket from 500 to 1000\,ms, so the p95 is placed at 975\,ms. The tested faults lie far above the 300\,ms threshold, so this changed no result.
+Latency is overestimated for both F3 and F4. A histogram stores only the number of requests per bucket, and \texttt{histogram\_quantile} interpolates linearly within a bucket~\cite{PromHistograms}: all F3 requests fall into Istio's bucket from 500 to 1000\,ms, so the p95 is placed at 975\,ms. The tested faults lie far above the 300\,ms threshold, so this changed no result.
 
 %----------------------------------------------------------------------------
 \section{Results}
