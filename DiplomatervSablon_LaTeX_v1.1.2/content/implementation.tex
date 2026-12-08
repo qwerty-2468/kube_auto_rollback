@@ -166,3 +166,9 @@ The first mirror analysis selected the canary by the Service that the gateway ro
 %----------------------------------------------------------------------------
 The baseline comparison is built on the experiment step, which copies the pod templates of the stable and the new ReplicaSet (\texttt{specRef: stable} and \texttt{specRef: canary}), so the release under test drives it like every other step. Given a weight and a Service name for each template, the controller creates the two Services and adds them to the weighted route of the VirtualService, which then splits the users between stable, baseline and canary. Two details of this setup matter for the checks. The baseline pod runs the stable pod template, but the stable Service must not select it, or it would also receive the stable version's users; Argo Rollouts gives the experiment's pods a pod-template hash of their own, so the stable Service does not match them. The memory check selects the experiment's pods by name, with the patterns \texttt{demo-.+-baseline-.*} and \texttt{demo-.+-canary-.*}, which the names of the normal canary pods, such as \texttt{demo-78769df648-5dc7k}, do not match.
 
+%----------------------------------------------------------------------------
+\subsection{Pre-promotion analysis}
+\label{sec:ImplPrePromotion}
+%----------------------------------------------------------------------------
+With a first version of the load Job that ran for 90\,s, a healthy blue-green release was aborted by the deadline of 120\,s while its analysis was still running, and with the load shortened to 60\,s, which still covers the last measurement window, it was promoted after 89\,s. A longer pre-promotion analysis therefore requires a longer progress deadline, which makes the deadline slower to stop a version that never starts.
+

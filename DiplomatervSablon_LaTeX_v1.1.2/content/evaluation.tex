@@ -212,15 +212,7 @@ Latency is overestimated for both F3 and F4. A histogram stores only the number 
 \label{sec:EvalResults}
 %----------------------------------------------------------------------------
 
-%----------------------------------------------------------------------------
-\subsection{Validation runs}
-\label{sec:EvalV2Validation}
-%----------------------------------------------------------------------------
-First, validation runs exercised the runner, the blue-green strategies and the baseline comparison; their results were kept apart from those of the trial runs. 
-
-The pre-promotion analysis counts against the progress deadline. With a first version of the load Job that ran for 90\,s, the healthy release under B2 was aborted by the deadline of 120\,s while its analysis was still running; with the load shortened to 60\,s, which still covers the last measurement window, it was promoted after 89\,s. A longer pre-promotion analysis therefore requires a longer progress deadline, which makes the deadline slower to stop a version that never starts.
-
-Two further problems of the runner were fixed in these runs. One run under B0 was measured before Prometheus had scraped the new pods and reported no user requests at all; the runner now waits until the measurement window has ended, after which the same run counted 43 user requests, 20 of them failed. In one trial, a pod left behind by an interrupted run had the same pod-template hash as the new version and distorted its counters; the trial was repeated once the old pod was gone.
+Before the trials, validation runs tested the trial runner; the problems they revealed were fixed, and their results are not included below.
 
 %----------------------------------------------------------------------------
 \subsection{Detection}
@@ -228,7 +220,7 @@ Two further problems of the runner were fixed in these runs. One run under B0 wa
 %----------------------------------------------------------------------------
 Before the first run, I wrote down the expected result of every release from the configuration alone: mirroring and the pre-promotion analysis should catch the error and latency faults but not the leak, which only checks with a memory metric can see; the baseline comparison, the canary and the post-promotion analysis should catch F1 and F3--F5; F2 should pass every metric check; and F6 should be stopped by the progress deadline after about 120\,s.
 
-\autoref{tab:EvalDetection} shows the results, and \autoref{fig:EvalScatter} the share of users exposed by each check. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. \textbf{All 54 releases with the faults F0--F5 matched the expectations}, F2 included, which is below every threshold by design (\autoref{sec:EvalFaults}). \textbf{F6 did not: the progress deadline fired in only three of the nine strategies} (\autoref{sec:EvalDeadline}).
+\autoref{tab:EvalDetection} shows the results. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. \textbf{All 54 releases with the faults F0--F5 matched the expectations}, F2 included, which is below every threshold by design (\autoref{sec:EvalFaults}). \textbf{F6 did not: the progress deadline fired in only three of the nine strategies}, the reason of this will be discussed later.
 
 \begin{table}[ht]
 	\footnotesize
@@ -264,7 +256,7 @@ The results show the following:
 \subsection{Time to detect and to recover}
 \label{sec:EvalTTD}
 %----------------------------------------------------------------------------
-\autoref{tab:EvalTTD} lists the time to detect. F6 never receives a request, so its column, in parentheses, is measured from the start of the release. S0 and B0 have no metric check and are left out. Each mechanism has a characteristic detection time, set by its initial delay, interval and failure limit rather than by the fault. Mirroring caught F1 in 27--30\,s and latency in 47--48\,s, and the pre-promotion analysis on the load Job, with the same timing, caught the same faults in the same time. The canary caught errors and latency in 56--59\,s and the leak in 87\,s, the post-promotion analysis errors and latency in 47--49\,s and the leak in 88\,s. The baseline comparison caught latency in 47--48\,s and the leak in 57\,s, but F1 only after 71\,s, one interval later: at 10\,\% its canary pod had received only a few requests in the first one-minute window, the first measurement of \texttt{error-delta} passed, and with one failure allowed, two more had to fail.
+\autoref{tab:EvalTTD} lists the time to detect. F6 never receives a request, so its column, in parentheses, is measured from the start of the release. S0 and B0 have no metric check and are left out. Each mechanism has a characteristic detection time, set by its initial delay, interval and failure limit rather than by the fault; mirroring and the pre-promotion analysis on the load Job, which have the same timing, caught the same faults in the same time. The one exception is F1 under the baseline comparison, caught one interval later than latency: at 10\,\% its canary pod had received only a few requests in the first one-minute window, the first measurement of \texttt{error-delta} passed, and with one failure allowed, two more had to fail.
 
 \begin{table}[ht]
 	\footnotesize
@@ -287,7 +279,7 @@ The results show the following:
 	\label{tab:EvalTTD}
 \end{table}
 
-In the combined strategies, the leak was caught late: after 167\,s in S4 and 162\,s in B3. The time counts from the first mirrored or Job request, so it includes the 70--75\,s of mirroring or pre-promotion, which have no memory check and let the leak through. After that, the canary and the post-promotion analysis needed as long as they do on their own, in S1 and B1. The memory check of the post-promotion analysis waits 90\,s before its first measurement, so that the normal memory growth of a freshly started pod is not mistaken for a leak.
+In the combined strategies, the leak was caught late. The time counts from the first mirrored or Job request, so it includes the 70--75\,s of mirroring or pre-promotion, which have no memory check and let the leak through. After that, the canary and the post-promotion analysis needed as long as they do on their own, in S1 and B1.
 
 \autoref{fig:EvalScatter} plots the detected runs by time to detect and exposure. They fall into one group per mechanism: mirroring and the pre-promotion analysis at 0\,\%, the baseline comparison and the canary at 10\,\% (the canary at 50\,\% for the leak), and the post-promotion analysis at 100\,\%. The positions of the points follow from the configured timings and steps of the strategies, so with other values they would move; the pattern, however, does not depend on them. Each mechanism has a fixed exposure, and the checks that expose no user cover only the loud faults, while the leak is caught only under real traffic.
 
@@ -325,7 +317,7 @@ Recovery was fast in every case: once a metric check failed, all traffic was bac
 \subsection{User impact}
 \label{sec:EvalImpact}
 %----------------------------------------------------------------------------
-\autoref{tab:EvalImpact} shows how many user requests were affected (an error or slower response than 500\,ms) out of those that reached the faulty version. F6 reached no user in any strategy. For a version that was not caught (\miss{} in \autoref{tab:EvalDetection}), the count ends 30\,s after the promotion, after which the fault stays with every user until someone notices it. In B1 and B3, the promotion comes only after the post-promotion analysis, so their counts include its 150\,s with all users. The strategies that check before the users see the new version, by mirroring (S2, S4) or by the load Job (B2, B3), kept every loud fault away from the users entirely. The copies show what users would have experienced instead: 40--43 of the 126--127 mirrored copies of F1 failed, and 62--67 of the 222--234 Job requests, about the configured 30\,\%.
+\autoref{tab:EvalImpact} shows how many user requests were affected (an error or slower response than 500\,ms) out of those that reached the faulty version. F6 reached no user in any strategy. For a version that was not caught (\miss{} in \autoref{tab:EvalDetection}), the count ends 30\,s after the promotion, after which the fault stays with every user until someone notices it. In B1 and B3, the promotion comes only after the post-promotion analysis, so their counts include its 150\,s with all users. The strategies that check before the users see the new version, by mirroring (S2, S4) or by the load Job (B2, B3), kept every loud fault away from the users entirely. The copies show what users would have experienced instead: about 30\,\% of the mirrored copies and of the Job requests of F1 failed, as configured.
 
 \begin{table}[ht]
 	\footnotesize
@@ -353,40 +345,17 @@ Recovery was fast in every case: once a metric check failed, all traffic was bac
 
 Three results deserve attention.
 
-A check after the switch costs a full exposure. The post-promotion analysis caught the same faults as the canary in about the same time, but with all users on the faulty version: under B1, 67 of the 207 users that F1 reached received an error, against 10 of 34 under S1.
+A check after the switch costs a full exposure. The post-promotion analysis caught the same faults as the canary in about the same time, but with all users on the faulty version: under B1, 67 of the 207 user requests that F1 reached failed, against 10 of 34 under S1.
 
-The relative check exposes the fewest users to the leak. The baseline comparison caught F5 after 28 user requests, against 67 for the canary, because its relative memory check needs no long initial delay: the baseline makes the same start-up allocation as the canary, and the difference cancels it out. For the latency faults, it also exposed fewer users than the canary (14 and 16 against 19 and 18), and for F1 about as many (29 against 34) despite its slower detection.
+The relative check exposes the fewest users to the leak. The baseline comparison caught F5 after 28 user requests, against 67 for the canary.
 
-A fault below the thresholds reaches everyone, and the strategies with the most checks expose it the longest. They merely took longer to promote F2, so their windows hold more user requests: 752 under B3 against 113 under S0. Catching it would need a lower error threshold, and a lower threshold needs more requests to tell a 2\,\% fault from chance, for example, a statistical comparison with the baseline over a longer window.
+A fault below the thresholds is promoted under every strategy. Catching it would need a lower error threshold, and a lower threshold needs more requests to tell a 2\,\% fault from chance; a statistical comparison with the baseline over a longer window could provide them.
 
 %----------------------------------------------------------------------------
 \subsection{Time and resource cost of a healthy release}
 \label{sec:EvalCost}
 %----------------------------------------------------------------------------
-\autoref{tab:EvalCost} and \autoref{fig:EvalCost} show the cost of the healthy release, which every strategy pays on every release, faulty or not. A check before the users see the new version costs about 95\,s, both as mirroring and as the load Job, and doubles the requests that the new version handles during that time; in a real system, this would also double the load on its downstream dependencies. The canary steps and the post-promotion analysis cost 137 and 168\,s. The baseline comparison is the most expensive mechanism, with 215\,s and 442 pod-seconds, because of its two extra pods. The combined strategies cost about the sum of their parts: 216\,s for S4 and 249\,s for B3.
-
-\begin{table}[ht]
-	\footnotesize
-	\centering
-	\begin{tabular}{ l r r r }
-		\toprule
-		& duration [s] & pod-seconds & mirrored or Job requests \\
-		\midrule
-		\textbf{S0} & 11 & 14 & -- \\
-		\textbf{S1} C & 137 & 137 & -- \\
-		\textbf{S2} M & 94 & 111 & 315 mirrored \\
-		\textbf{S3} R & 215 & 442 & -- \\
-		\textbf{S4} M+C & 216 & 250 & 300 mirrored \\
-		\midrule
-		\textbf{B0} & 18 & 17 & -- \\
-		\textbf{B1} post & 168 & 168 & -- \\
-		\textbf{B2} pre & 95 & 95 & 265 Job \\
-		\textbf{B3} pre+post & 249 & 252 & 267 Job \\
-		\bottomrule
-	\end{tabular}
-	\caption{Cost of a healthy release (F0): time from start to promotion, and the summed lifetime of the pods created during the trial}
-	\label{tab:EvalCost}
-\end{table}
+\autoref{fig:EvalCost} shows the cost of the healthy release, which every strategy pays on every release, faulty or not. A check before the users see the new version is the cheapest mechanism, both as mirroring and as the load Job, but it doubles the requests that the new version handles during that time: about 300 mirrored copies or about 265 Job requests per release. In a real system, this would also double the load on its downstream dependencies. The baseline comparison is the most expensive mechanism, in both time and pod-seconds, because of its two extra pods. The combined strategies cost slightly less than the sum of their parts.
 
 \begin{figure}[ht]
 	\centering
@@ -407,7 +376,7 @@ A fault below the thresholds reaches everyone, and the strategies with the most 
 			\addlegendentry{pod-seconds}
 		\end{axis}
 	\end{tikzpicture}
-	\caption{Duration and pod-seconds of a healthy release per strategy}
+	\caption{Cost of a healthy release (F0) per strategy: time from start to promotion, and the summed lifetime of the pods created during the trial}
 	\label{fig:EvalCost}
 \end{figure}
 
@@ -415,17 +384,13 @@ A fault below the thresholds reaches everyone, and the strategies with the most 
 \section{The progress deadline that did not fire}
 \label{sec:EvalDeadline}
 %----------------------------------------------------------------------------
-The progress deadline is the platform's safety net for a version that never starts. It fired under S0 after 120\,s, under S3 (the deadline of the experiment step) after 121\,s and under B0 after 225\,s. Under the six other strategies, the F6 release stayed at its first step with its pod not Ready and the Rollout \emph{Progressing}, until the runner aborted it after 240\,s. No user was harmed, since a pod that is not Ready receives no traffic, but a release that never ends blocks every later release, and nobody is told: the Rollout does not even become \emph{Degraded}.
+The progress deadline fired under S0 after 120\,s, under S3 after 121\,s and under B0 after 225\,s. Under the six other strategies, the F6 release stayed at its first step with the Rollout \emph{Progressing}, until the runner's timeout. No user was harmed, but a release that never ends blocks every later release, and nobody is told: the Rollout does not even become \emph{Degraded}.
 
-%----------------------------------------------------------------------------
-\subsection{Cause and consequences}
-\label{sec:EvalDeadlineCause}
-%----------------------------------------------------------------------------
-The hangs occurred in the first step, before the strategies differ, so the cause had to lie in the state of the cluster before the release. After the trials, both applications had old, empty ReplicaSets with a \texttt{scale-down-deadline} annotation whose time had long passed. The controller adds this annotation when it aborts a release, to keep the aborted version running for a short delay before scaling it down, and it skips the progress-deadline check while any old ReplicaSet carries the annotation, even an expired one. The problem is known: issue \#4971 of Argo Rollouts~\cite{ArgoRolloutsIssue4971} describes the same check switched off by a stale annotation, and a proposed fix~\cite{ArgoRolloutsPR4972}, not yet merged at the time of writing, makes the controller ignore deadlines that have already passed. The same check also explains the late deadline under B0: the old ReplicaSet of the previous trial still carried a valid annotation, from the 300\,s scale-down delay of blue-green, and the deadline fired 225\,s into the release, right after that ReplicaSet had been scaled down.
+After the trials, both applications had old, empty ReplicaSets with a \texttt{scale-down-deadline} annotation whose time had long passed. The controller adds this annotation when it aborts a release, to keep the aborted version running for a short delay before scaling it down, and it skips the progress-deadline check while any old ReplicaSet carries the annotation, even an expired one. The problem is known: issue \#4971 of Argo Rollouts~\cite{ArgoRolloutsIssue4971} describes the same check switched off by a stale annotation. The same check also explains the late deadline under B0: the ReplicaSet of the previous trial still carried a valid annotation from the 300\,s scale-down delay of blue-green, and the deadline fired right after it had been scaled down.
 
-The issue reaches the stale state by leaving an aborted release alone until its delay expires. The experiments of this work show that an ordinary GitOps rollback after an abort leads to the same state: the aborted ReplicaSet becomes an old one with zero replicas, and the controller removes the annotation only while scaling a ReplicaSet down, which it skips for one that is already empty. The stale ReplicaSet disappears only when it falls out of the revision history (three old ReplicaSets here, ten by default); until then, every release of the Rollout runs without a working deadline, so the problem is likely to occur in practice.
+Beyond the case of the issue, an aborted release left alone until its delay expires, the experiments show that an ordinary GitOps rollback after an abort leads to the same state: the aborted ReplicaSet becomes an old one with zero replicas, and the controller removes the annotation only while scaling a ReplicaSet down, which it skips for one that is already empty. The stale ReplicaSet disappears only when it falls out of the revision history; until then, every release of the Rollout runs without a working deadline, so the problem is likely to occur in practice.
 
-For the platform, this means that the progress deadline cannot be the only protection against a version that does not start. Since the failure is silent, an alert on releases that stay \emph{Progressing} too long is needed, and until the fix is released, the stale annotation can be removed after an abort (\texttt{kubectl annotate rs <name> scale-down-deadline-}).
+The progress deadline therefore cannot be the only protection against a version that does not start: an alert on releases that stay \emph{Progressing} too long is needed, and the stale annotation can be removed once the scale-down delay of an aborted release has passed (\texttt{kubectl annotate rs <name> scale-down-deadline-}).
 
 %----------------------------------------------------------------------------
 \section{Discussion}
@@ -472,7 +437,7 @@ Each mechanism has a clear profile. The checks before the users see the new vers
 \subsection{RQ2: User exposure and the time and resource needs of a healthy release}
 \label{sec:EvalRQ2}
 %----------------------------------------------------------------------------
-Protection is paid for in time and resources on every release, faulty or not (\autoref{sec:EvalCost}). A check before the users costs about 95\,s, the canary steps 137\,s and the post-promotion analysis 168\,s, and the combinations about the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
+Protection is paid for in time and resources on every release, faulty or not (\autoref{sec:EvalCost}). A strategy with only a check before the users takes about 95\,s, one with the canary steps 137\,s and one with the post-promotion analysis 168\,s, and the combinations slightly less than the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
 
 %----------------------------------------------------------------------------
 \subsection{RQ3: Absolute versus relative checks}
