@@ -94,7 +94,7 @@ The Grafana dashboard of the platform puts the signals of a release side by side
 	\label{fig:ImplGrafana}
 \end{figure}
 
-Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was taken during another release of the same faulty version, over the last 30\,s of the step at 10\,\%. The ingress gateway sends 12.2\,\% of the requests to the canary Service and 87.8\,\% to the stable one; the share differs slightly from the set weight because Istio chooses the destination of the small number of requests. Each Service leads to its own version of the application \texttt{demo}, \texttt{f1-err30} and \texttt{healthy}, and the canary Service, its version and the edges between them are drawn in red, because a part of their requests fail. The panel on the right shows the request rate and the success share of all requests in the window.
+Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was taken during another release of the same faulty version, over the last 30\,s of the step at 10\,\%. The ingress gateway sends 12.2\,\% of the requests to the canary Service and 87.8\,\% to the stable one; the share differs slightly from the set weight because Istio chooses the destination of each request at random, and the window holds only a few requests. Each Service leads to its own version of the application \texttt{demo}, \texttt{f1-err30} and \texttt{healthy}, and the canary Service, its version and the edges between them are drawn in red, because a part of their requests fail. The panel on the right shows the request rate and the success share of all requests in the window.
 
 \begin{figure}[ht]
 	\centering
@@ -108,7 +108,7 @@ Kiali shows the same traffic as a graph of the mesh. \autoref{fig:ImplKiali} was
 \section{Demo application and release pipeline}
 \label{sec:ImplDemo}
 %----------------------------------------------------------------------------
-The demo application is a small HTTP server written in Python with the standard library only. \texttt{GET /api/work} is the endpoint under test, and the only one affected by the faults; \texttt{/health} serves the readiness probe; \texttt{/stats} shows the configuration and counters of the running version, and \texttt{/metrics} its request counters. The faults are read from environment variables at start-up. The checks do not use these counters; they read only the request metrics of the Istio proxies and the memory measured by cAdvisor, both from Prometheus. \texttt{/stats} served only to validate these metrics (\autoref{sec:EvalMetricValidation}).
+The demo application is a small HTTP server written in Python with the standard library only, which reads its faults from environment variables at start-up. \texttt{GET /api/work} is the endpoint under test, and the only one affected by the faults; \texttt{/health} serves the readiness probe; \texttt{/stats} shows the configuration and counters of the running version, and \texttt{/metrics} its request counters. The checks do not use these counters; they read only the request metrics of the Istio proxies and the memory measured by cAdvisor, both from Prometheus. \texttt{/stats} served only to validate these metrics (\autoref{sec:EvalMetricValidation}).
 
 A load generator in the namespace of the application, a \texttt{curl} loop without a sidecar, calls \texttt{/api/work} through the ingress gateway every 0.2\,s. Its requests take the same path as a user's, so the checks always have traffic to measure, at the same rate in every run.
 
@@ -126,7 +126,6 @@ A release under test is the patch shown in \autoref{lst:ImplRelease}, applied to
     - { name: LATENCY_JITTER_MS, value: "0" }
     - { name: FAIL_READINESS, value: "false" }
     - { name: LEAK_MB_PER_MIN, value: "0" }
-    - { name: WRONG_ANSWER, value: "false" }
 \end{lstlisting}
 
 %----------------------------------------------------------------------------

@@ -74,7 +74,7 @@ Both kinds of check face the same trade-off. Fewer users on the new version mean
 %----------------------------------------------------------------------------
 GitOps applies the declarative model of Kubernetes to the whole system and keeps the desired state in Git. The OpenGitOps project defines it by four principles~\cite{OpenGitOps}: the desired state is \emph{declarative}; it is \emph{versioned and immutable}, with a complete history; it is \emph{pulled automatically} by software agents from the source; and it is \emph{continuously reconciled}, so that the agents keep observing the actual state and correcting any difference. A change to the system is then a commit, which can be reviewed, traced and reverted, and the repository is the complete description of the cluster. Pulling is the main difference from a push-based pipeline, in which the CI system applies each change to the cluster itself and therefore needs credentials to it: with GitOps, the agent runs inside the cluster, and no outside system needs write access to it.
 
-On Kubernetes, the two GitOps agents that have graduated in the Cloud Native Computing Foundation, both in 2022, are Argo CD and Flux~\cite{CNCFArgo,CNCFFlux}. Flux is a set of controllers, each responsible for one task, such as fetching the sources or applying Kustomize overlays and Helm charts; it is operated through its custom resources and command-line tool, without a graphical interface of its own~\cite{FluxCD}. Argo CD is described below.
+On Kubernetes, the two GitOps agents that have graduated in the Cloud Native Computing Foundation, both in 2022, are Argo CD and Flux~\cite{CNCFArgo,CNCFFlux}. Flux is a set of controllers, each responsible for one task, such as fetching the sources or applying Kustomize overlays and Helm charts; it is operated through its custom resources and command-line tool, without a graphical interface of its own~\cite{FluxCD}.
 
 Argo CD is a GitOps controller for Kubernetes~\cite{ArgoCD}. Its central object, the \emph{Application}, connects a path of a Git repository with a namespace of a cluster. Argo CD renders the manifests of the path, compares them with the live objects and reports two states: whether the cluster matches Git (\emph{Synced} or \emph{OutOfSync}), and whether the objects work (\emph{Healthy}, \emph{Progressing} or \emph{Degraded}). With automated sync, it applies every new commit by itself; with \emph{self-heal}, it also reverts changes made directly in the cluster, and with \emph{prune}, it deletes objects that were removed from Git~\cite{ArgoCDAutoSync}. A single root Application whose manifests are themselves Applications, the \emph{app of apps} pattern, lets one object bring up a whole cluster~\cite{ArgoCDBootstrap}.
 
@@ -106,19 +106,17 @@ The proxies also measure every request. Without any change to the application, e
 %----------------------------------------------------------------------------
 Several tools automate progressive delivery on Kubernetes. They differ in what they manage, in how a release is described and in how its health is judged.
 
-The Kubernetes Deployment itself, as described above, marks a rolling update that makes no progress as failed, but does not roll it back; returning to the previous ReplicaSet, with \texttt{kubectl rollout undo}, is a manual step~\cite{K8sDeployment}. Argo Rollouts replaces the Deployment with its own Rollout resource, whose release is an explicit list of steps, and judges the health of a release by analyses that query a metric provider~\cite{ArgoRollouts}. It belongs to the Argo project, like Argo CD.
+The Kubernetes Deployment itself does not roll back a failed update (\autoref{sec:DeploymentStrategies}); returning to the previous ReplicaSet, with \texttt{kubectl rollout undo}, is a manual step~\cite{K8sDeployment}. Argo Rollouts replaces the Deployment with its own Rollout resource, whose release is an explicit list of steps, and judges the health of a release by analyses that query a metric provider~\cite{ArgoRollouts}. It belongs to the Argo project, like Argo CD.
 
 Flagger~\cite{Flagger}, part of the Flux project, leaves the Deployment in place and is configured by a Canary resource that references it. It creates a copy of the Deployment, with the suffix \texttt{-primary}, that serves as the stable version, together with the Services for both versions, and derives the steps of a release from parameters such as the step weight, the maximum weight and the interval of the checks~\cite{FlaggerHowItWorks,FlaggerStrategies}. Webhooks call external tests during a release, and a bundled load tester generates traffic for workloads that receive none~\cite{FlaggerWebhooks}.
 
 Spinnaker is a multi-cloud continuous delivery platform that runs outside the cluster. Its pipelines deploy to Kubernetes, and a canary stage uses Kayenta to compare the canary and a baseline statistically~\cite{SpinnakerCanary}. It offers the most elaborate analysis of the three, but it is a large platform of its own, and it is not a GitOps tool: the pipeline pushes the changes into the cluster.
 
-The next section describes Argo Rollouts in more detail.
-
 %----------------------------------------------------------------------------
 \section{Progressive delivery with Argo Rollouts}
 \label{sec:ArgoRollouts}
 %----------------------------------------------------------------------------
-Argo Rollouts is a Kubernetes controller that replaces the Deployment with a \emph{Rollout} custom resource, which has the same pod template but supports canary and blue-green strategies~\cite{ArgoRollouts}. Like a Deployment, it creates a ReplicaSet for each version of the pod template and labels its pods with the hash of the template.
+The \emph{Rollout} resource of Argo Rollouts has the same pod template as a Deployment, but supports canary and blue-green strategies~\cite{ArgoRollouts}. Like a Deployment, it creates a ReplicaSet for each version of the pod template and labels its pods with the hash of the template.
 
 %----------------------------------------------------------------------------
 \subsection{Canary}

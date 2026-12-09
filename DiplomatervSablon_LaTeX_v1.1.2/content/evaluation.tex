@@ -220,7 +220,7 @@ Before the trials, validation runs tested the trial runner; the problems they re
 %----------------------------------------------------------------------------
 Before the first run, I wrote down the expected result of every release from the configuration alone: mirroring and the pre-promotion analysis should catch the error and latency faults but not the leak, which only checks with a memory metric can see; the baseline comparison, the canary and the post-promotion analysis should catch F1 and F3--F5; F2 should pass every metric check; and F6 should be stopped by the progress deadline after about 120\,s.
 
-\autoref{tab:EvalDetection} shows the results. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. \textbf{All 54 releases with the faults F0--F5 matched the expectations}, F2 included, which is below every threshold by design (\autoref{sec:EvalFaults}). \textbf{F6 did not: the progress deadline fired in only three of the nine strategies}, the reason of this will be discussed later.
+\autoref{tab:EvalDetection} shows the results. S0 and B0 have no check, so they promoted every version except F6, which their progress deadline stopped; they are left out of the table. \textbf{All 54 releases with the faults F0--F5 matched the expectations}, F2 included, which is below every threshold by design (\autoref{sec:EvalFaults}). \textbf{F6 did not: the progress deadline fired in only three of the nine strategies}; the reason is discussed in \autoref{sec:EvalDeadline}.
 
 \begin{table}[ht]
 	\footnotesize
@@ -429,13 +429,13 @@ This section first checks the results against the requirements of \autoref{sec:D
 \subsection{RQ1: Fault coverage and detection time of the mechanisms}
 \label{sec:EvalRQ1}
 %----------------------------------------------------------------------------
-Each mechanism has a clear profile. The checks before the users see the new version, mirroring in a canary and the pre-promotion analysis on a load Job in blue-green, catch errors and latency fastest (in 27--49\,s) and without exposing any user, but they are blind to slow faults such as the leak, because their window is short and they measure no memory. The baseline comparison catches every metric fault, the leak included, in 47--71\,s, at the share of users given to its templates. The canary also catches every metric fault, but the leak only late and at 50\,\%. The post-promotion analysis catches the same faults as the canary, but with every user exposed.
+Each mechanism has a clear profile. The checks before the users see the new version, mirroring in a canary and the pre-promotion analysis on a load Job in blue-green, catch errors and latency fastest (in 27--49\,s) and without exposing any user, but they are blind to slow faults such as the leak, because their window is short and they measure no memory. The baseline comparison catches every fault above the thresholds, the leak included, in 47--71\,s, at the share of users given to its templates. The canary also catches every such fault, but the leak only late and at 50\,\%. The post-promotion analysis catches the same faults as the canary, but with every user exposed.
 
 %----------------------------------------------------------------------------
 \subsection{RQ2: User exposure and the time and resource needs of a healthy release}
 \label{sec:EvalRQ2}
 %----------------------------------------------------------------------------
-Protection is paid for in time and resources on every release, faulty or not. A strategy with only a check before the users takes about 95\,s, one with the canary steps 137\,s and one with the post-promotion analysis 168\,s, and the combinations slightly less than the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
+Protection is paid for in exposed users on a faulty release, and in time and resources on every release. The checks before the users exposed nobody to the loud faults, the canary and the baseline comparison 10\,\% of the users (the canary 50\,\% for the leak), and the post-promotion analysis all of them (\autoref{sec:EvalImpact}). A strategy with only a check before the users takes about 95\,s, one with the canary steps 137\,s and one with the post-promotion analysis 168\,s, and the combinations slightly less than the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
 
 %----------------------------------------------------------------------------
 \subsection{RQ3: Absolute versus relative checks}
@@ -447,7 +447,7 @@ In these experiments, neither approach produced a false alarm, and both caught t
 \subsection{RQ4: Benefit and cost of combined mechanisms}
 \label{sec:EvalRQ4}
 %----------------------------------------------------------------------------
-Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check, and with it the detection of the leak, by about 75--80\,s, the length of the first one.
+Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check, and with it the detection of the leak, by about 75--80\,s, slightly more than the length of the first one.
 
 %----------------------------------------------------------------------------
 \subsection{RQ5: Blue-green compared with the canary}
