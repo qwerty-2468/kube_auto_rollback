@@ -402,7 +402,7 @@ This section first checks the results against the requirements of \autoref{sec:D
 \subsection{Fulfilment of the requirements}
 \label{sec:EvalRequirements}
 %----------------------------------------------------------------------------
-\autoref{tab:EvalRequirements} compares each requirement with what the trials showed. All eight requirements were met.
+\autoref{tab:EvalRequirements} compares each requirement with what the trials showed. All eight requirements were met. F6 is not a metric fault, so it falls under none of the requirements.
 
 \begin{table}[ht]
 	\footnotesize
@@ -411,21 +411,19 @@ This section first checks the results against the requirements of \autoref{sec:D
 		\toprule
 		ID & Target & Result & Met \\
 		\midrule
-		R1 & \raggedright every release is a Git commit & \raggedright all 63 releases, the strategy changes and the resets were commits & yes \\
-		R2 & \raggedright a new version first serves only a share of the users & \raggedright every canary started at 0\,\% (mirroring) or 10\,\%; loud faults: 0\,\% with a check before the users; leak: 10--50\,\% & yes \\
-		R3 & \raggedright the simulated degradations are detected from metrics & \raggedright F1 and F3--F5 caught by every metric check that covers them, 27--88\,s from the start of the check; F2 below the thresholds by design & yes \\
-		R4 & \raggedright faulty versions rolled back, healthy ones not & \raggedright 9 of 9 healthy releases promoted; every fault above the thresholds rolled back by each check that covers it & yes \\
-		R5 & \raggedright last stable version restored without a manual step & \raggedright 0.8--7.9\,s after the failed check (median 2.3\,s), no manual step & yes \\
-		R6 & \raggedright a code change built and released by CI/CD & \raggedright one Ansible command builds the cluster from a fresh VM; CI releases a code change by a commit & yes \\
-		R7 & \raggedright every fault set by configuration & \raggedright six faults, each set by environment variables in the release & yes \\
+		R1 & \raggedright every release is a Git commit & \raggedright all 63 releases, the strategy changes and the resets were commits & yes \\ \addlinespace
+		R2 & \raggedright a new version first serves only a share of the users & \raggedright every canary started at 0\,\% (mirroring) or 10\,\%; loud faults: 0\,\% with a check before the users; leak: 10--50\,\% & yes \\ \addlinespace
+		R3 & \raggedright the simulated degradations are detected from metrics & \raggedright F1 and F3--F5 caught by every metric check that covers them, 27--88\,s from the start of the check; F2 below the thresholds by design & yes \\ \addlinespace
+		R4 & \raggedright faulty versions rolled back, healthy ones not & \raggedright 9 of 9 healthy releases promoted; every fault above the thresholds rolled back by each check that covers it & yes \\ \addlinespace
+		R5 & \raggedright last stable version restored without a manual step & \raggedright 0.8--7.9\,s after the failed check (median 2.3\,s), no manual step & yes \\ \addlinespace
+		R6 & \raggedright a code change built and released by CI/CD & \raggedright one Ansible command builds the cluster from a fresh VM; CI releases a code change by a commit & yes \\ \addlinespace
+		R7 & \raggedright every fault set by configuration & \raggedright six faults, each set by environment variables in the release & yes \\ \addlinespace
 		R8 & \raggedright same load in every trial & \raggedright 5 requests/s from the same load generator in every run & yes \\
 		\bottomrule
 	\end{tabular}
 	\caption{Requirements of \autoref{tab:DesignRequirements} compared with the results of the trials}
 	\label{tab:EvalRequirements}
 \end{table}
-
-F6 is not a metric fault, so it falls under none of the requirements; that the progress deadline did not stop it in six of the nine strategies is analysed in \autoref{sec:EvalDeadline}.
 
 %----------------------------------------------------------------------------
 \subsection{RQ1: Fault coverage and detection time of the mechanisms}
@@ -437,19 +435,19 @@ Each mechanism has a clear profile. The checks before the users see the new vers
 \subsection{RQ2: User exposure and the time and resource needs of a healthy release}
 \label{sec:EvalRQ2}
 %----------------------------------------------------------------------------
-Protection is paid for in time and resources on every release, faulty or not (\autoref{sec:EvalCost}). A strategy with only a check before the users takes about 95\,s, one with the canary steps 137\,s and one with the post-promotion analysis 168\,s, and the combinations slightly less than the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
+Protection is paid for in time and resources on every release, faulty or not. A strategy with only a check before the users takes about 95\,s, one with the canary steps 137\,s and one with the post-promotion analysis 168\,s, and the combinations slightly less than the sum of their parts, 216\,s for S4 and 249\,s for B3. The baseline comparison costs the most, with more than three times the pod-seconds of the canary.
 
 %----------------------------------------------------------------------------
 \subsection{RQ3: Absolute versus relative checks}
 \label{sec:EvalRQ3}
 %----------------------------------------------------------------------------
-In these experiments, neither approach produced a false alarm, and both caught the same faults: the relative check was not better at avoiding misses. The difference was in timing and exposure. Because a fresh baseline makes the same start-up allocation as the canary, the relative memory check needs no long initial delay, and it caught the leak after 28 user requests, against 67 for the canary (\autoref{sec:EvalImpact}). Its weakness is the number of samples: at 10\,\%, a single measurement sees only a few requests, and its error check needed one interval more than its latency check. A relative check also has a blind spot of its own: if both versions are bad, for example because of a broken dependency, their difference is small. The absolute checks should therefore remain as a floor.
+In these experiments, neither approach produced a false alarm, and both caught the same faults. The difference was in timing and exposure. Because a fresh baseline makes the same start-up allocation as the canary, the relative memory check needs no long initial delay, and it caught the leak with fewer users exposed than the canary (\autoref{sec:EvalImpact}). Its weakness is the number of samples: at 10\,\%, a single measurement sees only a few requests, which delayed its error check by one interval (\autoref{sec:EvalTTD}). A relative check also has a blind spot of its own: if both versions are bad, for example because of a broken dependency, their difference is small. The absolute checks should therefore remain as a floor.
 
 %----------------------------------------------------------------------------
 \subsection{RQ4: Benefit and cost of combined mechanisms}
 \label{sec:EvalRQ4}
 %----------------------------------------------------------------------------
-Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check, and with it the detection of the leak, by about 75--80\,s, the length of the first one (\autoref{sec:EvalTTD}). Mechanisms that catch the same faults, such as the baseline comparison and the canary, would only add time to each other, which is why they were not combined.
+Combining mechanisms helps where a later mechanism catches what an earlier one misses. Mirroring before the canary (S4) moved the loud faults from 10\,\% to 0\,\% exposure and left the leak to the canary, at a cost of about 79\,s per release over the canary alone; the pre-promotion analysis before the post-promotion one (B3) did the same for blue-green, moving the loud faults from 100\,\% to 0\,\%. A combination also delays its second check, and with it the detection of the leak, by about 75--80\,s, the length of the first one.
 
 %----------------------------------------------------------------------------
 \subsection{RQ5: Blue-green compared with the canary}
@@ -461,15 +459,13 @@ Blue-green inverts the risk profile of the canary. Before the switch, it exposes
 \subsection{Comparison with related work}
 \label{sec:EvalRelated}
 %----------------------------------------------------------------------------
-Abdullah and Megantara~\cite{Abdullah26} (\autoref{sec:BgRelatedWork}) ran an Argo Rollouts canary similar to S1, which aborted error and latency faults in 35--43\,s, against 56--59\,s here. The difference comes from the timing of the checks: theirs measured every 10\,s, \texttt{canary-health} every 30\,s over a one-minute window, which decides later but on more requests per measurement. Their memory fault restarted the pod and was caught by the controller from the pod state in 29.67\,s; the slow leak of F5 never restarts the pod during a release, so only a memory-growth check caught it, in 57--87\,s.
-
-Their study compared two controllers by abort time and controller CPU; this work adds how many users each mechanism exposes, and how much time it adds to a healthy release.
+Abdullah and Megantara~\cite{Abdullah26} (\autoref{sec:BgRelatedWork}) ran an Argo Rollouts canary similar to S1, which aborted error and latency faults in 35--43\,s, against 56--59\,s here. The difference comes from the timing of the checks: theirs measured every 10\,s, \texttt{canary-health} every 30\,s over a one-minute window, which decides later but on more requests per measurement. Unlike their memory fault, which restarted the pod, the slow leak of F5 never restarts it during a release, so only a memory-growth check caught it, in 57--87\,s.
 
 %----------------------------------------------------------------------------
 \subsection{Choosing the appropriate mechanism}
 \label{sec:EvalDecisionGuide}
 %----------------------------------------------------------------------------
-No single mechanism caught every fault, and the strategies that combine complementary mechanisms (a check before the users for loud faults, and a check under real traffic or a relative check for slow ones) caught the most with the least exposure. The results suggest the following choices:
+No single mechanism caught every fault, and the strategies that combine complementary mechanisms caught the most with the least exposure. The results suggest the following choices:
 \begin{itemize}
 	\item a service whose users must not see errors: a check before the users, mirroring before the canary (S4) or a load Job before a blue-green switch (B3);
 	\item slow faults expected: a canary or a baseline comparison at a small weight, which catches the fault before most users see it; in blue-green, only the post-promotion analysis sees it, with every user;
