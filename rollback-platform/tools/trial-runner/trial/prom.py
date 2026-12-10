@@ -23,7 +23,7 @@ class Prometheus:
         if at is not None:
             params["time"] = f"{at:.3f}"
         url = f"{self.url}/api/v1/query?{urllib.parse.urlencode(params)}"
-        # Same short-outage tolerance as kube.get_all (NetBird DNS drops).
+        # Same short-outage tolerance as kube.get_all (VPN DNS drops).
         give_up = time.time() + RETRY_FOR_S
         while True:
             try:

@@ -1,8 +1,14 @@
+"""Demo application for the automated rollback experiments.
+
+A small HTTP service whose faults are read from environment variables at
+start-up. There is one healthy image; a faulty release is the same image with
+some of these variables set in the pod template (rollback-platform,
+gitops/apps/<app>/base/release.yaml).
+"""
+
 import json, os, random, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# Every fault is fixed at image build time (see Dockerfile), so each test
-# scenario is a separate image tag, like a real release.
 VERSION = os.getenv("APP_VERSION", "v1")
 COLOR = os.getenv("COLOR", "#2563eb")
 ERROR_RATE = float(os.getenv("ERROR_RATE", "0"))  # % of /api/work calls that return 500
@@ -10,7 +16,6 @@ LATENCY_MS = float(os.getenv("LATENCY_MS", "0"))  # fixed delay added to /api/wo
 LATENCY_JITTER_MS = float(os.getenv("LATENCY_JITTER_MS", "0"))  # extra random 0..N ms on /api/work
 FAIL_READINESS = os.getenv("FAIL_READINESS", "false").lower() == "true"  # /health returns 503
 LEAK_MB_PER_MIN = float(os.getenv("LEAK_MB_PER_MIN", "0"))  # memory held and never freed
-WRONG_ANSWER = os.getenv("WRONG_ANSWER", "false").lower() == "true"  # /api/work answers 200 with a wrong result
 
 lock = threading.Lock()
 stats = {"total": 0, "errors": 0}
@@ -18,7 +23,7 @@ leaked = []
 
 CONFIG = {"version": VERSION, "error_rate": ERROR_RATE, "latency_ms": LATENCY_MS,
           "latency_jitter_ms": LATENCY_JITTER_MS, "fail_readiness": FAIL_READINESS,
-          "leak_mb_per_min": LEAK_MB_PER_MIN, "wrong_answer": WRONG_ANSWER}
+          "leak_mb_per_min": LEAK_MB_PER_MIN}
 
 PAGE = """<!doctype html><html><head><meta charset=utf-8><title>canary demo</title>
 <style>body{font-family:system-ui;background:%(c)s;color:#fff;text-align:center;padding-top:15vh}
@@ -64,9 +69,7 @@ class H(BaseHTTPRequestHandler):
             with lock:
                 stats["total"] += 1
                 stats["errors"] += fail
-            # The "work": sum of 1..100. WRONG_ANSWER is an off-by-one bug: still 200,
-            # still fast, just a wrong number, so no status or latency metric sees it.
-            result = sum(range(1, 101)) + (1 if WRONG_ANSWER else 0)
+            result = sum(range(1, 101))  # the "work"
             self._send(500 if fail else 200,
                        json.dumps({"version": VERSION, "ok": not fail, "delay_ms": round(delay),
                                    "result": result}))
@@ -76,7 +79,7 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps({**CONFIG, "total": t, "errors": e,
                                         "observed_error_rate": round(100 * e / t, 2) if t else 0,
                                         "leaked_mb": round(sum(map(len, leaked)) / 2**20, 1)}))
-        elif self.path == "/metrics":  # Prometheus format, if you prefer a prometheus provider
+        elif self.path == "/metrics":  # own counters; the platform uses Istio's metrics instead
             with lock:
                 t, e = stats["total"], stats["errors"]
             self._send(200, f'http_requests_total{{version="{VERSION}",code="2xx"}} {t-e}\n'

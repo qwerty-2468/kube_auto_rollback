@@ -1,5 +1,5 @@
 # Trial runner configuration: where things are, which env vars make which fault,
-# and which strategy x fault cells to run. See docs/thesis-test-plan.md.
+# and which strategy x fault cells to run. See docs/experiments.md.
 
 [cluster]
 context = "k3s-dev"
@@ -37,7 +37,6 @@ LATENCY_MS = "0"
 LATENCY_JITTER_MS = "0"
 FAIL_READINESS = "false"
 LEAK_MB_PER_MIN = "0"
-WRONG_ANSWER = "false"
 
 [faults]
 f0 = { APP_VERSION = "f0-healthy" }
@@ -47,7 +46,6 @@ f3 = { APP_VERSION = "f3-lat800", LATENCY_MS = "800" }
 f4 = { APP_VERSION = "f4-jit1500", LATENCY_JITTER_MS = "1500" }
 f5 = { APP_VERSION = "f5-leak20", LEAK_MB_PER_MIN = "20" }
 f6 = { APP_VERSION = "f6-notready", FAIL_READINESS = "true" }
-f8 = { APP_VERSION = "f8-wrong", WRONG_ANSWER = "true" }
 
 # F6 can hang: a leftover scale-down-deadline on an old ReplicaSet switches the
 # progress deadline off (argo-rollouts #4971). Stop waiting after 4 min.
@@ -57,11 +55,10 @@ f6 = 4
 # The matrix: each mechanism on its own, plus the one combination per app
 # whose parts cover each other's gaps. One run per cell, grouped by strategy.
 #   demo (canary), components/<strategy>-*:
-#     s0 control, s1 canary, s2 mirroring, s3 experiment (10%), s4 mirroring + canary (base)
+#     s0 control, s1 canary, s2 mirroring, s3 baseline comparison (10%),
+#     s4 mirroring + canary (default)
 #   demo-bg (blue-green), components/<strategy>-*:
-#     b0 control, b1 post-promotion, b2 pre-promotion (load Job), b3 pre + post (base)
-# F8 is left out: only the smoke test can catch it, and it isn't in any strategy now.
-# Results of the first matrix (s0-s7, bg with the smoke test) are in results/v1/.
+#     b0 control, b1 post-promotion, b2 pre-promotion (load Job), b3 pre + post (default)
 
 [[cells]]
 strategy = "s0"

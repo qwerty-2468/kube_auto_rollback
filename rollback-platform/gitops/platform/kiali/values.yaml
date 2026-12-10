@@ -1,5 +1,5 @@
 # Read-only graph of the mesh. Argo CD owns all Istio config, so editing from
-# Kiali would only be reverted by self-heal: view-only, no login (NetBird only).
+# Kiali would only be reverted by self-heal: view-only, no login (VPN only).
 auth:
   strategy: anonymous
 deployment:

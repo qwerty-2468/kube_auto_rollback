@@ -1,6 +1,7 @@
 # Relative checks: the canary against a fresh baseline of the stable version,
 # started together and given the same traffic, so startup effects and
-# node-wide slowness cancel out. Used by the experiment step in rollout.yaml.
+# node-wide slowness cancel out. Used by the experiment step of strategy S3
+# (components/s3-experiment).
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:
@@ -47,7 +48,9 @@ spec:
 
     # Memory: canary growth minus baseline growth, MiB/s. Both pods start at
     # the same time, so the startup jump cancels out. Pods are picked by name
-    # (no kube-state-metrics for hash labels); check the names on the dry run.
+    # (the experiment's pods carry the template name: demo-...-canary-... and
+    # demo-...-baseline-...), because
+    # cAdvisor series carry no pod labels and there is no kube-state-metrics.
     - name: memory-delta
       interval: 20s
       initialDelay: 60s

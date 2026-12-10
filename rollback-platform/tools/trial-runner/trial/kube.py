@@ -6,7 +6,7 @@ import time
 
 # One call per poll: everything the timeline needs from the app's namespace.
 KINDS = "rollout,analysisrun,experiment,virtualservice,service,pod"
-# NetBird drops for a few seconds now and then (DNS lookups fail). Ride out
+# The VPN drops for a few seconds now and then (DNS lookups fail). Ride out
 # short gaps; a longer outage still stops the run instead of recording bad data.
 RETRY_FOR_S = 90
 RETRY_EVERY_S = 5

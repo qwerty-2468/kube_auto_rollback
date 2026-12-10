@@ -1,117 +1,118 @@
 # Trial runner
 
-Measures rollouts for the strategy × fault matrix in
-[docs/thesis-test-plan.md](../../docs/thesis-test-plan.md). Python 3.11+, standard
-library only. It runs on the Mac and needs NetBird up, the `k3s-dev` kube context and
-`https://prometheus.dev.internal`.
+Runs, observes and measures the releases of the strategy × fault matrix described
+in [docs/experiments.md](../../docs/experiments.md). Python 3.11 or newer,
+standard library only (`subprocess` for `kubectl` and `git`, `urllib` for the
+Prometheus HTTP API).
 
-**Status:** second matrix (2026-11-09). The first one (s0–s7 × F0–F8 and blue-green
-with the smoke test, 72 runs on 2026-11-01, plus the s3w10 cells) is archived in
-`results/v1/` (git tag `pre-matrix-v2`). The second one tests each mechanism on its own
-plus one combination per app, 63 cells (see `matrix.toml`):
-
-| App | Strategy | Mechanisms |
-|---|---|---|
-| demo | s0 / s1 / s2 / s3 / s4 | none / canary / mirroring / experiment at 10% / mirroring + canary (base) |
-| demo-bg | b0 / b1 / b2 / b3 | none / post-promotion / pre-promotion on a load Job / both (base) |
-
-The strategy is the `components:` line of each app's dev overlay
-(`gitops/apps/<app>/components/<strategy>-*`); the runner switches it per trial.
-
-**Faults are env vars (since 2026-11-08).** Every release runs the same healthy image; a
-fault is a set of env vars in `gitops/apps/<app>/base/release.yaml`, listed in
-`matrix.toml` under `[reset]` and `[faults]`. Changing them changes the Rollout's pod
-template, which starts a rollout just as a new image does. The 2026-11-01 matrix still
-ran with one image per fault (git tag `pre-env-faults`, the tags are in its
-`matrix.toml`); `image_tag` in the CSV is the image that ran.
+It runs on the control machine and needs:
+- the kube context `k3s-dev`,
+- `https://prometheus.dev.internal`, trusted through `docs/ca/dev-root-ca.crt`
+  (Python does not use the macOS keychain, so the CA is given explicitly),
+- push access to this repository, because every change is a commit.
 
 ## Usage
 
 ```sh
 cd tools/trial-runner
-./run.py show                          # parsed matrix.toml
-./run.py snapshot --app demo           # what the observer sees right now
-./run.py trial --strategy s1 --fault f1 --rep 2   # one cell: trigger, watch, measure, reset
+./run.py show                                      # the parsed matrix.toml
+./run.py snapshot --app demo                       # what the observer sees right now
+./run.py trial --strategy s1 --fault f1 --rep 2    # one cell: trigger, follow, measure, reset
+./run.py matrix                                    # every cell not yet in results/trials.csv
 ./run.py observe --app demo-bg --strategy b2 --fault f1 --rep 1
-#   ... then trigger the release (release.yaml commit + push + refresh) in another terminal
-./run.py measure results/timelines/<run-id>.json   # measure again (within 24 h)
+#   waits up to 10 minutes for a release started by hand, then follows and measures it
+./run.py measure results/timelines/<run-id>.json   # measure a saved timeline again (within 24 h)
 ```
 
-`observe` waits up to 10 minutes for the release to start, follows it every 2 seconds
-until it is promoted or aborted (plus 10 seconds after users are off it), measures it,
-and saves:
-- `results/timelines/<run-id>.json`: every state change, plus the measurements and the
-  raw Prometheus counts. This file is the record of the run, because Prometheus forgets
-  after 24 hours.
-- one row in `results/trials.csv`.
+[matrix.toml](matrix.toml) lists the cluster settings, the two applications, the
+environment variables of the healthy reset version and of each fault, and the
+cells of the matrix. `matrix` skips the runs already in the CSV, so an interrupted
+matrix can be restarted.
 
-`results/` is in `.gitignore`, so the thesis data lives only on this machine. Back it up:
-Prometheus keeps 24 hours, so a lost run can't be measured again.
+## How a trial runs
 
-## How it works
+Argo CD reverts any change made to the cluster directly, so the runner changes the
+platform through Git, as a developer would.
+
+1. **Preconditions:** the application must be Healthy on its reset version;
+   otherwise the runner resets it first.
+2. **Strategy:** if the strategy differs from the current one, the runner edits the
+   `components:` line of the application's dev overlay, commits, pushes, asks
+   Argo CD to refresh, and waits until Argo CD reports the commit as synced.
+3. **Trigger:** once the observer has recorded the initial state, the runner
+   commits the environment variables of the fault into the application's
+   `base/release.yaml`. This commit starts the release.
+4. **Observation:** the runner follows the release every 2 s until it is
+   promoted, or aborted and no user traffic has reached the new version for 10 s.
+   If neither happens within 20 minutes (4 minutes for F6), it records a timeout
+   and aborts the release itself.
+5. **Measurement:** after waiting for Prometheus to scrape the last requests, it
+   computes the measurements from the timeline and from Prometheus, and saves them.
+6. **Reset:** it commits the healthy reset version, released under the control
+   strategy (S0 or B0) to take seconds instead of minutes, then waits 60 s so that
+   the one-minute rate windows of the next trial do not overlap this one.
+
+The runner rebases before every push, because the demo application's CI also
+commits to `main`, and it retries for a short while when the VPN drops.
+
+## Modules
 
 | Module | Job |
 |---|---|
-| `trial/config.py` | reads `matrix.toml`: cluster, apps, reset and fault env vars, cells |
+| `trial/config.py` | reads `matrix.toml`: cluster, applications, reset and fault settings, cells |
 | `trial/gitops.py` | the only way the runner changes the cluster: rewrite `release.yaml` or the strategy component, commit, push, refresh Argo CD |
-| `trial/kube.py` | one `kubectl get rollout,analysisrun,experiment,virtualservice,service,pod -o json` per poll (~0.3 s) |
-| `trial/prom.py` | Prometheus instant queries; trusts `docs/ca/dev-root-ca.crt` explicitly, because Python doesn't use the macOS keychain |
-| `trial/observe.py` | turns each poll into a small **snapshot** and keeps it only when it changed, giving a **timeline** |
+| `trial/kube.py` | one `kubectl get rollout,analysisrun,experiment,virtualservice,service,pod -o json` per poll |
+| `trial/prom.py` | Prometheus instant queries |
+| `trial/observe.py` | reduces each poll to a snapshot and keeps it only when it changed, giving the timeline |
 | `trial/measure.py` | timeline + Prometheus → the measurements |
-| `trial/results.py` | JSON per run, CSV row, list of runs already done |
+| `trial/results.py` | the JSON file per run, the CSV row, the list of runs already done |
+| `trial/runner.py` | one trial, and the matrix |
 
 ### Snapshot
-- **Rollout:** phase, abort flag, step, current and stable hash.
-- **Where users go:** canary → weights of the VirtualService's `primary` route, plus any
-  mirror. Blue-green → the hash the **active Service** selects (the Service itself, not the
-  Rollout's status, because the Service is what actually routes users).
-- **The new version's AnalysisRuns and Experiments:** matched by name prefix
-  `<rollout>-<hash>-`, because the experiment's AnalysisRun has no labels.
-- **The app's pods,** including experiment pods.
 
-### Measurements
+- **Rollout:** phase, abort flag, step, current and stable pod-template hash.
+- **Where the users go:** for the canary, the weights of the VirtualService's
+  `primary` route and any mirror; for blue-green, the hash that the active Service
+  selects (the Service itself, not the Rollout's status, because the Service is
+  what routes the users).
+- **The new version's AnalysisRuns and Experiments**, matched by the name prefix
+  `<rollout>-<hash>-`, with the phase and failure count of each metric.
+- **The application's pods**, including the experiment's pods.
 
-| Field | How |
+## Measurements
+
+| CSV column | Definition |
 |---|---|
-| `outcome` | `promoted` when stable = the new hash and Healthy; `aborted` when the abort flag is set or Degraded; `timeout` after 20 min |
-| `caught_by` | `<run type>/<metric>` of the failing metric that finished first; `progress-deadline` if the rollout aborted because its ReplicaSet timed out, `Experiment/progress-deadline` if an experiment template's pods did |
-| `ttd_s` | detection time minus the **first request of any kind** to the new version: a mirrored copy, a user request, or the smoke Job. Detection time is the failing measurement's `finishedAt`, which is cluster time converted with the measured clock skew |
-| `detect_from_start_s` | the same from the release start (the only option for F6, which never gets traffic) |
-| `ttr_s` | from detection until no users and no mirror reach the new version |
-| `max_exposure_pct`, `user_exposed_s` | peak share of users on the new version (100% once it is promoted, since the stable Service then points at it), and for how long any were before the release ended |
-| `user_*` | requests the gateway sent to the new version, read from the new pods' sidecar by their hash (so canary weight and the stable Service after promotion both count), plus the experiment's canary pods through `demo-exp-canary`. Window: from first exposure (after mirroring ended) until recovery, or for promoted runs until 30 s after promotion; a promoted fault then stays with every user until someone acts |
-| `mirrored_*`, `load_*`, `smoke_*` | copies received by the new pods during mirroring; the requests of the pre-promotion load Job (preview-load) or smoke Job |
-| `*_slow` | over **500 ms**: Istio's buckets jump from 250 to 500, so there is no exact 300 ms boundary |
-| `release_duration_s` | promoted runs: start → promoted |
-| `trial_pod_minutes` | lifetime of pods created during the trial, until the trial ended (a snapshot holds until the next one, so a pod alive at the end counts until `t_end`) |
+| `outcome` | `promoted` when stable is the new hash and the Rollout is Healthy; `aborted` when the abort flag is set or the Rollout is Degraded; `timeout` if the release did not end by itself |
+| `caught_by` | `<run type>/<metric>` of the failing measurement that finished first; `progress-deadline`, or `Experiment/progress-deadline` if an experiment's pods timed out |
+| `ttd_s` | time to detect: from the first request of any kind to the new version (a mirrored copy, a Job request or a user request) until the `finishedAt` of the failing measurement, converted from cluster time with the measured clock skew |
+| `detect_from_start_s` | the same, from the start of the release (the only option for F6, which never receives a request) |
+| `ttr_s` | time to recover: from detection until no user and no mirrored request reaches the new version |
+| `max_exposure_pct`, `user_exposed_s` | the highest share of users routed to the new version (100 % once it is promoted), and for how long any were |
+| `user_requests`, `user_5xx`, `user_slow` | requests the gateway sent to the new version, counted by its pods' sidecars and selected by the pod-template hash (so the canary weight and, after promotion, the stable Service both count), plus the experiment's canary pod through `demo-exp-canary`. Slow means over 500 ms, the first bucket boundary above the 300 ms threshold |
+| `mirrored_*`, `load_*` | the mirrored copies received during mirroring, and the requests of the pre-promotion load Job, counted separately from the users |
+| `release_duration_s` | for a promoted release: from the start until the promotion |
+| `trial_pod_minutes` | the summed lifetime of the pods created during the trial (the thesis reports it in pod-seconds) |
 
-**Request counts are exact.** Each count is a counter's last value up to the end of the
-window minus its last value before the start. `increase()` would extrapolate to the window
-edges. Checked against run B1: `increase()` gave 63 smoke requests and 664 user requests;
-the exact method gives 50 (matching the Job's log) and 629. Windows end 30 s after the event,
-to cover the 10 s scrape.
+The user window starts when mirroring ends and lasts until recovery, or for a
+promoted release until 30 s after the promotion; a promoted fault then stays with
+every user until someone acts.
 
-### Validation done (2026-10-31)
-- `show` and `snapshot` against the live `demo` and `demo-bg`.
-- B1 replayed from its real timestamps against live Prometheus: promoted, 100% exposure,
-  161 s, 50 smoke requests, 629 user requests with 0 errors and 0 slow.
-- A synthetic aborted canary with mirroring: `caught_by` Step/mirror-success-rate, TTD 40 s,
-  TTR 4 s, 0% exposure. This is the same shape as run A1.
-- Live run B2 (blue-green, v5): caught by PrePromotion/smoke-test, TTD 14.7 s, TTR 1.2 s,
-  0% exposure, 50 smoke requests with 18 of them 5xx. It found two bugs, both fixed and the
-  row re-measured with `measure --save`:
-  - snapshots taken before the start showed the previous release's runs, so measuring now
-    starts at `t_start`;
-  - the Git commit is now recorded after the run, so it includes the trigger commit.
+**Request counts are exact.** PromQL's `increase()` extrapolates a counter to the
+edges of the window and overcounts short bursts: in a validation run it reported
+63 requests of a Job whose log showed exactly 50. The runner instead subtracts
+the last value of each counter series before the window from its last value
+within it, treating a missing series as zero, which gives exactly 50. The windows
+end 30 s after the event that closes them, to include the last scrape.
 
-### Fixes found by the matrix (2026-11-01), all rows re-measured
-- **Promoted releases showed 0% exposure.** After promotion the canary weight goes back to 0
-  but the stable Service points at the new version. Exposure is now 100% once
-  stable = the new hash.
-- **User requests were undercounted for promoted runs.** They were counted on the canary
-  Service only. Now: the new pods' sidecar (destination reporter) by hash, from the
-  gateway, plus the experiment's canary Service.
-- **F6 aborts were labelled with the raw message**; now `progress-deadline` or
-  `Experiment/progress-deadline`.
-- **`trial_pod_minutes` was 0 for a pod seen in one snapshot only** (the F6 timeouts);
-  each snapshot now lasts until the next.
+## Results
+
+Each trial writes:
+- `results/timelines/<run-id>.json`: every state change of the release, the
+  measurements and the raw Prometheus counts. This file is the record of the
+  trial; Prometheus keeps only 24 hours, so a lost trial cannot be measured again.
+- one row in `results/trials.csv`.
+
+The repository holds the data of the thesis: the 63 trials of the matrix and the
+runs in `results/hang-confirmation`. New results are ignored by Git (see
+`.gitignore`), so they stay on the machine that ran them; back them up.

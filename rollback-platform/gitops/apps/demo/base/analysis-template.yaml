@@ -49,7 +49,7 @@ spec:
     # 15s and then stays flat; deriv() fits a line through the whole window, so
     # the window must start after that jump: 1m window, first look at 90s.
     # Healthy reads ~0, a leak reads far above the limit, so one failure is
-    # enough (dev's canary only lasts ~2 minutes).
+    # enough (the canary only lasts about 2 minutes).
     - name: memory-growth
       interval: 30s
       initialDelay: 90s

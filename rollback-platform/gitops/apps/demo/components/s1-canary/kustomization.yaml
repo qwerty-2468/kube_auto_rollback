@@ -1,5 +1,5 @@
 # S1: canary alone.
-# Strategies and hypotheses: docs/thesis-test-plan.md, sections 2 and 4.
+# The strategies of the experiments: docs/experiments.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 patches:

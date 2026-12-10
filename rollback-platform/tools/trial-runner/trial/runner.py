@@ -1,4 +1,4 @@
-"""One trial, and the matrix of trials (docs/thesis-test-plan.md, section 8).
+"""One trial, and the matrix of trials (README.md, "How a trial runs").
 
 A trial: check the starting state, switch strategy if needed, trigger the
 release through Git while the observer watches, measure, reset to the healthy

@@ -12,7 +12,6 @@ from pathlib import Path
 from .config import REPO_ROOT, App
 
 APPS = REPO_ROOT / "gitops/apps"
-TRAILER = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 
 class GitError(RuntimeError):
@@ -66,8 +65,8 @@ def set_release(app: App, env: dict[str, str]) -> bool:
 def commit_push(paths: list[Path], message: str) -> str:
     """Commits the given files, rebases onto CI's commits, pushes. Returns the commit."""
     _git("add", *map(str, paths))
-    _git("commit", "-q", "-m", message, "-m", TRAILER)
-    for attempt in range(4):  # NetBird drops for a few seconds now and then
+    _git("commit", "-q", "-m", message)
+    for attempt in range(4):  # the VPN drops for a few seconds now and then
         try:
             _git("pull", "-q", "--rebase", "--autostash")
             _git("push", "-q")

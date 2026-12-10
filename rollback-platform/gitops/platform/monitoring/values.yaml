@@ -9,8 +9,8 @@ kube-state-metrics:
   enabled: false
 server:
   global:
-    # Fast enough for the rollout analysis (30s interval, 2m rate window) to see
-    # a bad canary within seconds. The chart default is 1m.
+    # Fast enough for the rollout analysis (20-30s interval, 1m rate window) to
+    # see a bad canary within seconds. The chart default is 1m.
     scrape_interval: 10s
   resources:
     requests: {cpu: 100m, memory: 384Mi}

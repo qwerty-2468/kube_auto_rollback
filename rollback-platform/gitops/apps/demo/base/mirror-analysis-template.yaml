@@ -30,8 +30,8 @@ spec:
             sum(rate(istio_requests_total{reporter="destination",
               namespace="demo", rollouts_pod_template_hash="{{args.canary-hash}}"}[1m]))
 
-    # Same first look as success-rate: at 20s the new canary often has no
-    # latency sample yet, and the empty result counted as a failure (v7 pilot).
+    # Same first look as success-rate: at 20s the new canary often had no
+    # latency sample yet, and the empty result counted as a failure.
     - name: mirror-latency-p95
       interval: 20s
       initialDelay: 30s

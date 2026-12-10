@@ -1,4 +1,4 @@
-"""Turns a timeline into the trial's measurements (docs/thesis-test-plan.md, section 5).
+"""Turns a timeline into the trial's measurements (README.md, "Measurements").
 
 Times from the timeline are local; times inside Kubernetes objects are the
 cluster's. clock_skew_s (cluster minus local) converts between them.
@@ -53,7 +53,7 @@ def _times(tl: dict) -> dict:
     t["mirror_on"] = _first(ev, mirroring)
     t["mirror_off"] = _first(ev, lambda s: not mirroring(s), after=t["mirror_on"]) if t["mirror_on"] else None
     t["exposed"] = _first(ev, lambda s: exposure(s, bad) > 0)
-    # Blue-green: the smoke Job starts with the pre-promotion run.
+    # Blue-green: the load Job starts with the pre-promotion run.
     t["pre"] = _first(ev, lambda s: any(a["type"] == "PrePromotion" for a in s["analysis"].values()))
     # First request of any kind to the new version.
     t["traffic"] = min((x for x in (t["mirror_on"], t["exposed"], t["pre"]) if x), default=None)
@@ -105,8 +105,8 @@ def _requests(prom: Prometheus, selector: str, t0: float, t1: float) -> dict:
 
     Exact counts: each counter's last value up to t1 minus its last value
     before t0 (a series that didn't exist yet counts from 0). increase() would
-    extrapolate to the window edges and overcount short bursts (it read the
-    smoke Job's 50 requests as 63).
+    extrapolate to the window edges and overcount short bursts (it read a
+    Job's 50 requests as 63).
     """
     rng = max(int(t1 - t0), 1)
 
@@ -149,14 +149,12 @@ def _traffic(tl: dict, t: dict, prom: Prometheus) -> dict:
         sel = f'reporter="destination", namespace="{ns}", rollouts_pod_template_hash="{bad}"'
         out["mirrored"] = _requests(prom, sel, t["mirror_on"], (t["mirror_off"] or t["end"]) + SCRAPE_LAG_S)
     if tl["kind"] == "bluegreen" and t["pre"]:
-        # Before the switch only the pre-promotion Job calls the new version:
-        # preview-load (load for the metrics) or smoke-test (checks the answers).
-        for key, job in (("load", "preview-load"), ("smoke", "smoke-test")):
-            sel = (f'reporter="destination", namespace="{ns}", rollouts_pod_template_hash="{bad}", '
-                   f'source_workload=~".*{job}.*"')
-            n = _requests(prom, sel, t["start"], (t["exposed"] or t["end"]) + SCRAPE_LAG_S)
-            if n["total"]:
-                out[key] = n
+        # Before the switch only the pre-promotion load Job calls the new version.
+        sel = (f'reporter="destination", namespace="{ns}", rollouts_pod_template_hash="{bad}", '
+               'source_workload=~".*preview-load.*"')
+        n = _requests(prom, sel, t["start"], (t["exposed"] or t["end"]) + SCRAPE_LAG_S)
+        if n["total"]:
+            out["load"] = n
     return out
 
 

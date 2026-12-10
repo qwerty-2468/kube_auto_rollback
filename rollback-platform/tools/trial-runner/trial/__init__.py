@@ -1,1 +1,1 @@
-"""Trial runner for the rollback strategy experiments (docs/thesis-test-plan.md)."""
+"""Trial runner for the rollback strategy experiments (docs/experiments.md)."""

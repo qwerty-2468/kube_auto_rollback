@@ -12,4 +12,3 @@
     - { name: LATENCY_JITTER_MS, value: "0" }
     - { name: FAIL_READINESS, value: "false" }
     - { name: LEAK_MB_PER_MIN, value: "0" }
-    - { name: WRONG_ANSWER, value: "false" }

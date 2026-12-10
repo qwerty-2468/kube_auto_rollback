@@ -3,7 +3,6 @@ resources:
   - peer-authentication.yaml
   - services.yaml
   - virtual-services.yaml
-  - smoke-test.yaml # not used by any strategy for now
   - preview-load.yaml
   - post-promotion-analysis.yaml
   - rollout.yaml
@@ -13,8 +12,8 @@ patches:
   - path: release.yaml
     target: { kind: Rollout, name: demo-bg }
 # Set by hand, not by CI: the demo repo's CI only writes demo's newTag, so a
-# release doesn't start a canary and a blue-green rollout at the same time on
-# one node. Pick any tag the CI already built (see docs/progressive-delivery-tests.md).
+# code release doesn't start a canary and a blue-green rollout at the same time
+# on one node. Any tag the CI has already built works here.
 images:
   - name: demo-app
     newName: prgdlv-auto.netbird.cloud:3000/admin/demo

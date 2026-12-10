@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Trial runner for the rollback strategy experiments. See README.md.
 
-  run.py show                        print the parsed configuration and matrix
-  run.py snapshot --app demo         print what the observer sees right now
-  run.py observe --app demo [...]    wait for a release, follow it, measure, save
-  run.py measure <timeline.json>     measure a saved timeline again (Prometheus keeps 24 h)
+  run.py show                              print the parsed configuration and matrix
+  run.py snapshot --app demo               print what the observer sees right now
+  run.py trial --strategy s1 --fault f1    run one cell: trigger, follow, measure, reset
+  run.py matrix                            run every cell of matrix.toml not yet in the CSV
+  run.py observe --app demo [...]          wait for a release started by hand, follow it, measure
+  run.py measure <timeline.json>           measure a saved timeline again (Prometheus keeps 24 h)
 """
 
 import argparse
@@ -113,7 +115,7 @@ def main():
                    help="seconds to wait for the release to start (default 600)")
     t = sub.add_parser("trial", help="one cell: trigger through Git, watch, measure, reset")
     t.add_argument("--strategy", required=True, help="s0..s4 (demo) or b0..b3 (demo-bg)")
-    t.add_argument("--fault", required=True, help="f0..f8")
+    t.add_argument("--fault", required=True, help="f0..f6")
     t.add_argument("--rep", type=int, default=1)
     sub.add_parser("matrix", help="every cell in matrix.toml not yet in results/trials.csv")
     m = sub.add_parser("measure", help="measure a saved timeline again (Prometheus keeps 24 h)")
@@ -127,7 +129,7 @@ def main():
         {"show": cmd_show, "snapshot": cmd_snapshot, "observe": cmd_observe, "trial": cmd_trial,
          "matrix": cmd_matrix, "measure": cmd_measure}[args.cmd](cfg, args)
     except kube.KubeError as e:
-        sys.exit(f"kubectl failed (NetBird up?): {e}")
+        sys.exit(f"kubectl failed (VPN up?): {e}")
     except (gitops.GitError, runner.TrialError) as e:
         sys.exit(f"stopped: {e}")
 
