@@ -2,5 +2,11 @@
 *.key
 *.decrypted.*
 __pycache__/
-/tools/trial-runner/results/
-/tools/metric-check/results/
+
+# Experiment results: only the data of the thesis is published (see
+# tools/trial-runner/README.md). New runs land next to it and stay local.
+/tools/trial-runner/results/*
+!/tools/trial-runner/results/trials.csv
+!/tools/trial-runner/results/timelines/
+/tools/trial-runner/results/timelines/*-r9.json
+!/tools/trial-runner/results/hang-confirmation/
