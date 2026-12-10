@@ -1,0 +1,164 @@
+{
+ "run_id": "b0-f0-r1",
+ "info": {
+  "started_at": "2026-11-10T10:27:43",
+  "app": "demo-bg",
+  "strategy": "b0",
+  "fault": "f0",
+  "image_tag": "healthy-9850045-18",
+  "rep": 1,
+  "notes": "",
+  "git_commit": "d365b2a"
+ },
+ "measurements": {
+  "outcome": "promoted",
+  "bad_hash": "6cd97d858d",
+  "stable_hash": "5946f8f645",
+  "caught_by": null,
+  "ttd_s": null,
+  "detect_from_start_s": null,
+  "ttr_s": null,
+  "max_exposure_pct": 100.0,
+  "user_exposed_s": 0.0,
+  "release_duration_s": 17.6,
+  "trial_pod_minutes": 0.29,
+  "mirror_s": null,
+  "user": {
+   "total": 134,
+   "5xx": 0,
+   "slow": 0,
+   "window": [
+    1794302873,
+    1794302918
+   ]
+  }
+ },
+ "timeline": {
+  "app": "demo-bg",
+  "kind": "bluegreen",
+  "namespace": "demo-bg",
+  "label": "b0-f0-r1",
+  "clock_skew_s": -0.04,
+  "events": [
+   {
+    "t": 1794302864.758018,
+    "snap": {
+     "rollout": {
+      "phase": "Healthy",
+      "message": null,
+      "abort": false,
+      "step": null,
+      "current_hash": "5946f8f645",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794302870.141412,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "more replicas need to be updated",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-srt9p": {
+       "hash": "6cd97d858d",
+       "ready": false,
+       "created": "2026-11-10T09:27:49Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794302872.9958642,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-srt9p": {
+       "hash": "6cd97d858d",
+       "ready": false,
+       "created": "2026-11-10T09:27:49Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794302887.751881,
+    "snap": {
+     "rollout": {
+      "phase": "Healthy",
+      "message": null,
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "6cd97d858d"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-srt9p": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T09:27:49Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "6cd97d858d"
+    }
+   }
+  ],
+  "bad_hash": "6cd97d858d",
+  "stable_hash": "5946f8f645",
+  "t_start": 1794302870.140307,
+  "t_end": 1794302887.752676,
+  "outcome": "promoted"
+ }
+}

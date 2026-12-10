@@ -1,0 +1,407 @@
+{
+ "run_id": "b2-f0-r1",
+ "info": {
+  "started_at": "2026-11-10T11:15:45",
+  "app": "demo-bg",
+  "strategy": "b2",
+  "fault": "f0",
+  "image_tag": "healthy-9850045-18",
+  "rep": 1,
+  "notes": "",
+  "git_commit": "8b39f4e"
+ },
+ "measurements": {
+  "outcome": "promoted",
+  "bad_hash": "6cd97d858d",
+  "stable_hash": "5946f8f645",
+  "caught_by": null,
+  "ttd_s": null,
+  "detect_from_start_s": null,
+  "ttr_s": null,
+  "max_exposure_pct": 100.0,
+  "user_exposed_s": 0.0,
+  "release_duration_s": 94.9,
+  "trial_pod_minutes": 1.58,
+  "mirror_s": null,
+  "user": {
+   "total": 95,
+   "5xx": 0,
+   "slow": 0,
+   "window": [
+    1794305832,
+    1794305877
+   ]
+  },
+  "load": {
+   "total": 265,
+   "5xx": 0,
+   "slow": 0
+  }
+ },
+ "timeline": {
+  "app": "demo-bg",
+  "kind": "bluegreen",
+  "namespace": "demo-bg",
+  "label": "b2-f0-r1",
+  "clock_skew_s": -0.024,
+  "events": [
+   {
+    "t": 1794305747.085851,
+    "snap": {
+     "rollout": {
+      "phase": "Healthy",
+      "message": null,
+      "abort": false,
+      "step": null,
+      "current_hash": "5946f8f645",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305752.377514,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "more replicas need to be updated",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": false,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305755.387338,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {},
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": false,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305771.9826229,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {
+      "demo-bg-6cd97d858d-67-pre": {
+       "type": "PrePromotion",
+       "phase": "Running",
+       "message": null,
+       "metrics": {
+        "preview-load": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": null
+        }
+       }
+      }
+     },
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305802.714367,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {
+      "demo-bg-6cd97d858d-67-pre": {
+       "type": "PrePromotion",
+       "phase": "Running",
+       "message": null,
+       "metrics": {
+        "preview-load": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": null
+        },
+        "preview-success-rate": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:16:41Z"
+        },
+        "preview-latency-p95": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:16:41Z"
+        }
+       }
+      }
+     },
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305822.347213,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {
+      "demo-bg-6cd97d858d-67-pre": {
+       "type": "PrePromotion",
+       "phase": "Running",
+       "message": null,
+       "metrics": {
+        "preview-load": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": null
+        },
+        "preview-success-rate": {
+         "phase": "Running",
+         "count": 2,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:01Z"
+        },
+        "preview-latency-p95": {
+         "phase": "Running",
+         "count": 2,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:01Z"
+        }
+       }
+      }
+     },
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305841.848495,
+    "snap": {
+     "rollout": {
+      "phase": "Progressing",
+      "message": "active service cutover pending",
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "5946f8f645"
+     },
+     "analysis": {
+      "demo-bg-6cd97d858d-67-pre": {
+       "type": "PrePromotion",
+       "phase": "Running",
+       "message": null,
+       "metrics": {
+        "preview-load": {
+         "phase": "Running",
+         "count": 1,
+         "failed": 0,
+         "last_finished": null
+        },
+        "preview-success-rate": {
+         "phase": "Successful",
+         "count": 3,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:21Z"
+        },
+        "preview-latency-p95": {
+         "phase": "Successful",
+         "count": 3,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:21Z"
+        }
+       }
+      }
+     },
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "5946f8f645"
+    }
+   },
+   {
+    "t": 1794305847.2731252,
+    "snap": {
+     "rollout": {
+      "phase": "Healthy",
+      "message": null,
+      "abort": false,
+      "step": null,
+      "current_hash": "6cd97d858d",
+      "stable_hash": "6cd97d858d"
+     },
+     "analysis": {
+      "demo-bg-6cd97d858d-67-pre": {
+       "type": "PrePromotion",
+       "phase": "Successful",
+       "message": null,
+       "metrics": {
+        "preview-load": {
+         "phase": "Successful",
+         "count": 1,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:26Z"
+        },
+        "preview-success-rate": {
+         "phase": "Successful",
+         "count": 3,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:21Z"
+        },
+        "preview-latency-p95": {
+         "phase": "Successful",
+         "count": 3,
+         "failed": 0,
+         "last_finished": "2026-11-10T10:17:21Z"
+        }
+       }
+      }
+     },
+     "experiments": {},
+     "pods": {
+      "demo-bg-5946f8f645-t5lzj": {
+       "hash": "5946f8f645",
+       "ready": true,
+       "created": "2026-11-08T16:40:59Z",
+       "deleting": false
+      },
+      "demo-bg-6cd97d858d-6mrz8": {
+       "hash": "6cd97d858d",
+       "ready": true,
+       "created": "2026-11-10T10:15:51Z",
+       "deleting": false
+      }
+     },
+     "active_hash": "6cd97d858d"
+    }
+   }
+  ],
+  "bad_hash": "6cd97d858d",
+  "stable_hash": "5946f8f645",
+  "t_start": 1794305752.376122,
+  "t_end": 1794305847.2732701,
+  "outcome": "promoted"
+ }
+}

@@ -1,0 +1,317 @@
+{
+ "image": "prgdlv-auto.netbird.cloud:3000/admin/demo:healthy-9850045-18",
+ "window": [
+  1794215845.777614,
+  1794216145.777614
+ ],
+ "skew_s": -0.250607967376709,
+ "faults": {
+  "f0": {
+   "expected": {
+    "error_share": 0.0,
+    "latency_p95_ms": 0.0,
+    "memory_mib_s": 0.0
+   },
+   "client": {
+    "requests": 559,
+    "error_share": 0.0,
+    "latency_p95_ms": 16.5722,
+    "app_delay_p95_ms": 0.0
+   },
+   "prometheus_exact": {
+    "total": 560,
+    "5xx": 0,
+    "slow": 0,
+    "error_share": 0.0
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 8.041666666666664,
+     "median": 9.346153846153847,
+     "max": 13.25
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": -0.0001499702618112032,
+     "median": 0.0,
+     "max": 0.00010917771131404178
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 13.25215,
+     "median": 16.24745,
+     "max": 21.0722
+    }
+   }
+  },
+  "f1": {
+   "expected": {
+    "error_share": 0.3,
+    "latency_p95_ms": 0.0,
+    "memory_mib_s": 0.0
+   },
+   "client": {
+    "requests": 559,
+    "error_share": 0.3220035778175313,
+    "latency_p95_ms": 14.7668,
+    "app_delay_p95_ms": 0.0
+   },
+   "prometheus_exact": {
+    "total": 560,
+    "5xx": 185,
+    "slow": 0,
+    "error_share": 0.33035714285714285
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.2134831460674157,
+     "median": 0.3297872340425532,
+     "max": 0.4105263157894737
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.2134831460674157,
+     "median": 0.3297872340425532,
+     "max": 0.4148936170212766
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 8.21153846153846,
+     "median": 8.680555555555555,
+     "max": 9.5625
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": -0.0001522949595817271,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 11.952800000000002,
+     "median": 14.502800000000002,
+     "max": 17.316399999999998
+    }
+   }
+  },
+  "f2": {
+   "expected": {
+    "error_share": 0.02,
+    "latency_p95_ms": 0.0,
+    "memory_mib_s": 0.0
+   },
+   "client": {
+    "requests": 559,
+    "error_share": 0.012522361359570662,
+    "latency_p95_ms": 14.600900000000001,
+    "app_delay_p95_ms": 0.0
+   },
+   "prometheus_exact": {
+    "total": 560,
+    "5xx": 7,
+    "slow": 0,
+    "error_share": 0.0125
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.010638297872340425,
+     "max": 0.02127659574468085
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.010638297872340425,
+     "max": 0.02127659574468085
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 7.886363636363631,
+     "median": 8.96153846153846,
+     "max": 9.445652173913041
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": -0.0035244385347261405,
+     "median": 0.0,
+     "max": 0.0022414845908256026
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 11.81435,
+     "median": 13.6648,
+     "max": 18.323349999999998
+    }
+   }
+  },
+  "f3": {
+   "expected": {
+    "error_share": 0.0,
+    "latency_p95_ms": 800.0,
+    "memory_mib_s": 0.0
+   },
+   "client": {
+    "requests": 225,
+    "error_share": 0.0,
+    "latency_p95_ms": 812.5214,
+    "app_delay_p95_ms": 800.0
+   },
+   "prometheus_exact": {
+    "total": 225,
+    "5xx": 0,
+    "slow": 225,
+    "error_share": 0.0
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 975.0,
+     "median": 975.0,
+     "max": 975.0
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": -0.0006282720920391718,
+     "median": 0.0,
+     "max": 0.001077985199988678
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 809.2254999999999,
+     "median": 811.1074,
+     "max": 820.7638
+    }
+   }
+  },
+  "f4": {
+   "expected": {
+    "error_share": 0.0,
+    "latency_p95_ms": 1425.0,
+    "memory_mib_s": 0.0
+   },
+   "client": {
+    "requests": 239,
+    "error_share": 0.0,
+    "latency_p95_ms": 1439.6191,
+    "app_delay_p95_ms": 1432.0
+   },
+   "prometheus_exact": {
+    "total": 239,
+    "5xx": 0,
+    "slow": 154,
+    "error_share": 0.0
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 1974.9999999999995,
+     "median": 2134.375,
+     "max": 2262.4999999999995
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": -0.0008541411503671843,
+     "median": 0.0,
+     "max": 0.0014328864913441348
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 1320.6974000000002,
+     "median": 1407.1152000000002,
+     "max": 1484.9832000000001
+    }
+   }
+  },
+  "f5": {
+   "expected": {
+    "error_share": 0.0,
+    "latency_p95_ms": 0.0,
+    "memory_mib_s": 0.3333333333333333
+   },
+   "client": {
+    "requests": 560,
+    "error_share": 0.0,
+    "latency_p95_ms": 14.8667,
+    "app_delay_p95_ms": 0.0
+   },
+   "prometheus_exact": {
+    "total": 562,
+    "5xx": 0,
+    "slow": 0,
+    "error_share": 0.0
+   },
+   "per_check": {
+    "error_share_source": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "error_share_destination": {
+     "n": 13,
+     "min": 0.0,
+     "median": 0.0,
+     "max": 0.0
+    },
+    "latency_p95_ms_source": {
+     "n": 13,
+     "min": 4.967032967032967,
+     "median": 8.576923076923077,
+     "max": 9.833333333333332
+    },
+    "memory_mib_s": {
+     "n": 13,
+     "min": 0.2880727693486922,
+     "median": 0.33352782804655506,
+     "max": 0.36128536886820667
+    },
+    "client_latency_p95_ms": {
+     "n": 13,
+     "min": 10.606,
+     "median": 14.758600000000001,
+     "max": 17.1458
+    }
+   },
+   "app_leak_mib_s": 0.33337257025840883
+  }
+ }
+}
